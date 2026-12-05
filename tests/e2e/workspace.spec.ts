@@ -22,6 +22,28 @@ async function seed(page: Page, populated = false) {
 }
 const reply = (text: string) => JSON.stringify({ t: "d", v: text }) + "\n";
 
+/** The app saves to IndexedDB (falling back to the localStorage seed before its first save). */
+const readSaved = (page: Page) => page.evaluate(() => new Promise<any>((resolve, reject) => {
+  const open = indexedDB.open("flux-ai", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("kv");
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const get = open.result.transaction("kv").objectStore("kv").get("newfrontend-store");
+    get.onsuccess = () => resolve(JSON.parse(get.result ?? localStorage.getItem("newfrontend-store")!));
+    get.onerror = () => reject(get.error);
+  };
+}));
+const writeSaved = (page: Page, data: unknown) => page.evaluate((value) => new Promise<void>((resolve, reject) => {
+  const open = indexedDB.open("flux-ai", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("kv");
+  open.onsuccess = () => {
+    const tx = open.result.transaction("kv", "readwrite");
+    tx.objectStore("kv").put(value, "newfrontend-store");
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  };
+}), JSON.stringify(data));
+
 test("edit & branch sends prior context, preserves the original, and persists both chats", async ({ page }) => {
   await seed(page, true);
   let sent: { messages: { content: string }[] } | undefined;
@@ -122,8 +144,7 @@ test("image retry keeps image mode, prompt, and size without adding another user
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByRole("img", { name: "A small garden.png" })).toBeVisible();
   expect(requests[1]).toEqual(requests[0]);
-  const roles = await page.evaluate(() => JSON.parse(localStorage.getItem("newfrontend-store")!).state.conversations[0].messages.map((m: { role: string }) => m.role));
-  expect(roles).toEqual(["user", "assistant"]);
+  await expect.poll(async () => (await readSaved(page)).state.conversations[0].messages.map((m: { role: string }) => m.role)).toEqual(["user", "assistant"]);
 });
 
 test("search, per-chat drafts, and Markdown export remain usable", async ({ page }) => {
@@ -168,11 +189,13 @@ test("branch editor and navigation work on a narrow mobile screen", async ({ pag
 
 test("missing images explain why branching is blocked without creating an incomplete chat", async ({ page }) => {
   await seed(page, true);
-  await page.evaluate(() => {
-    const data = JSON.parse(localStorage.getItem("newfrontend-store")!);
-    data.state.conversations[0].messages[0].attachments = [{ id: "missing", kind: "image", name: "remote.png", mime: "image/png", size: 1 }];
-    localStorage.setItem("newfrontend-store", JSON.stringify(data));
-  });
+  // Let the app finish its own saves (they're batched for up to 0.4 s), so a
+  // queued one can't land on top of this edit made from outside the app.
+  await expect.poll(() => page.evaluate(() => !localStorage.getItem("newfrontend-store"))).toBe(true);
+  await page.waitForTimeout(1000);
+  const data = await readSaved(page);
+  data.state.conversations[0].messages[0].attachments = [{ id: "missing", kind: "image", name: "remote.png", mime: "image/png", size: 1 }];
+  await writeSaved(page, data);
   await page.reload();
   await page.getByRole("button", { name: "Edit & branch", exact: true }).last().click();
   await page.getByRole("button", { name: "Branch & send" }).click();

@@ -220,7 +220,7 @@ export function useChat() {
           const candidates = parts.flatMap((part, index) => part.kind === "file" ? [{ part, index }] : []);
           const match = candidates.find(({ part }) => part.filename === last.filename || (part.path && part.path === last.path)) ?? (candidates.length === 1 ? candidates[0] : undefined);
           if (match) try {
-            latestState.saveFileVersion(source, match.part.filename, match.part.content, match.part.path ?? (match.part.filename === last.filename ? last.path : undefined));
+            await latestState.saveFileVersion(source, match.part.filename, match.part.content, match.part.path ?? (match.part.filename === last.filename ? last.path : undefined));
             latestState.patchMessage(convId, assistant.id, { fileRevision: { fileId: sourceId, partIndex: match.index } });
           } catch (cause) {
             latestState.patchMessage(convId, assistant.id, { fileNotice: cause instanceof Error ? cause.message : "The revised file could not be kept in the library. Download it from this reply." });

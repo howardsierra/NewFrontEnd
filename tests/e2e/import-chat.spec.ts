@@ -41,3 +41,18 @@ test("an unsupported file explains what can be imported", async ({ page }) => {
   await upload(page, "notes.txt", "text/plain", "just some notes");
   await expect(page.getByRole("status").filter({ hasText: /notes\.txt: Unrecognized file/ })).toBeVisible();
 });
+
+test("chats far larger than localStorage's 5 MB still save and survive a reload", async ({ page }) => {
+  await open(page);
+  const paragraph = "The rain kept falling over the harbor while the story went on. ".repeat(40);
+  const sections = Array.from({ length: 2400 }, (_, i) => `## ${i % 2 ? "Assistant" : "User"}\n\nTurn ${i}: ${paragraph}`);
+  const markdown = ["# Very long roleplay", ...sections, "## Assistant\n\nThe final line."].join("\n\n---\n\n");
+  expect(markdown.length).toBeGreaterThan(6_000_000);
+  await upload(page, "long.md", "text/markdown", markdown);
+  await expect(page.getByRole("status").filter({ hasText: "Imported 1 chat" })).toBeVisible();
+  await expect(page.getByText("The final line.")).toBeVisible();
+  await page.waitForTimeout(1500); // let the coalesced save finish
+  await page.reload();
+  await expect(page.getByText("The final line.")).toBeVisible();
+  await expect(page.getByText("Couldn't save to browser storage")).toHaveCount(0);
+});

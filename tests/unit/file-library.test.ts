@@ -18,17 +18,17 @@ test("indexes completed files across chats without duplicating kept files", () =
   assert.equal(collectLibraryFiles([{ ...conversation, messages: [{ ...conversation.messages[0], streaming: true }] }], []).length, 0);
   assert.equal(collectLibraryFiles([], files).length, 1);
 });
-test("new versions retain original source and survive deleting a conversation", () => {
+test("new versions retain original source and survive deleting a conversation", async () => {
   useStore.setState(useStore.getInitialState(), true);
   const original = collectLibraryFiles([conversation], [])[0];
-  const id = useStore.getState().saveFileVersion(original, "main.ts", "export const x = 2;", "src/main.ts");
+  const id = await useStore.getState().saveFileVersion(original, "main.ts", "export const x = 2;", "src/main.ts");
   const saved = useStore.getState().libraryFiles[0];
   assert.equal(saved.versions.length, 2);
   assert.equal(saved.versions[1].id, id);
   assert.equal(saved.versions[0].content, "export const x = 1;");
   assert.equal(collectLibraryFiles([], [saved])[0].versions[1].content, "export const x = 2;");
   const before = useStore.getState().libraryFiles;
-  assert.throws(() => useStore.getState().saveFileVersion(original, "too-big.txt", "x".repeat(2_000_001)), /library limit/);
+  await assert.rejects(useStore.getState().saveFileVersion(original, "too-big.txt", "x".repeat(2_000_001)), /library limit/);
   assert.equal(useStore.getState().libraryFiles, before);
   useStore.setState(useStore.getInitialState(), true);
 });

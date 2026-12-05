@@ -13,7 +13,7 @@
 // what came down to the local store.
 
 import { create } from "zustand";
-import { useStore } from "../store";
+import { storeLoadFailed, useStore } from "../store";
 import type { Attachment, Conversation } from "../types";
 import {
   deriveVault,
@@ -552,6 +552,9 @@ export function syncNow(opts: { recover?: boolean } = {}): Promise<void> {
 }
 
 async function runOnce() {
+  // Saved data hasn't loaded (or failed to load): an empty store must never
+  // be merged, or it would delete everything on the server.
+  if (!useStore.getState().hydrated || storeLoadFailed()) return;
   const local = loadLocal();
   if (!local) {
     useSyncStatus.setState({ phase: "off" });
