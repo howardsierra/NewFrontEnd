@@ -13,7 +13,11 @@ const FOCUS_THROTTLE_MS = 10_000;
  * regains focus or the network returns, and every minute while visible.
  */
 export function useAutoSync() {
+  // Never sync before saved data has loaded: an empty store would look like
+  // everything had been deleted.
+  const hydrated = useStore((s) => s.hydrated);
   useEffect(() => {
+    if (!hydrated) return;
     initSyncStatus();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let lastRun = 0;
@@ -76,5 +80,5 @@ export function useAutoSync() {
       window.removeEventListener("online", soon);
       document.removeEventListener("visibilitychange", soon);
     };
-  }, []);
+  }, [hydrated]);
 }

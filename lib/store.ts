@@ -18,7 +18,7 @@ import { ThemeDraft } from "./sillytavern-theme";
 import { RegexDraft } from "./sillytavern-regex";
 import { PersonaDraft } from "./personas";
 import type { BackupFile, ImportSummary } from "./backup";
-import { safeLocalStorage } from "./safeStorage";
+import { flushStorage, idbStorage, storageHealthy } from "./idbStorage";
 
 export interface SavedPreset extends PresetDraft {
   id: string;
@@ -48,12 +48,10 @@ export interface SavedPersona extends PersonaDraft {
   updatedAt: number;
 }
 
-function libraryWasSaved(expected: LibraryFile[]): boolean {
-  if (typeof window === "undefined") return true;
-  try {
-    const saved = JSON.parse(window.localStorage.getItem("newfrontend-store") || "null");
-    return JSON.stringify(saved?.state?.libraryFiles) === JSON.stringify(expected);
-  } catch { return false; }
+/** The library is saved with the rest of the store: wait for that save and report whether it worked. */
+async function libraryWasSaved(_expected: LibraryFile[]): Promise<boolean> {
+  await flushStorage();
+  return storageHealthy();
 }
 
 interface AppState {
@@ -69,8 +67,9 @@ interface AppState {
   personas: SavedPersona[];
   uiTheme: "dark" | "light";
   libraryFiles: LibraryFile[];
-  keepLibraryFile: (file: LibraryFile) => void;
-  saveFileVersion: (file: LibraryFile, filename: string, content: string, path?: string) => string;
+  /** Resolves once saved; rejects (and rolls back) if the browser couldn't save it. */
+  keepLibraryFile: (file: LibraryFile) => Promise<void>;
+  saveFileVersion: (file: LibraryFile, filename: string, content: string, path?: string) => Promise<string>;
   removeLibraryFile: (id: string) => void;
   hydrated: boolean;
   setHydrated: () => void;
@@ -83,6 +82,8 @@ interface AppState {
 
   // conversation actions
   newConversation: () => string;
+  /** Add imported chats at the top and open the first; returns how many were added. */
+  importConversations: (conversations: Conversation[]) => number;
   removeConversation: (id: string) => void;
   branchFromMessage: (convId: string, messageId: string, text: string) => string;
   setActive: (id: string) => void;
@@ -142,6 +143,12 @@ function makeConversation(): Conversation {
   };
 }
 
+let loadFailed = false;
+/** True if saved data couldn't be read; sync stays off so it can't overwrite it. */
+export function storeLoadFailed(): boolean {
+  return loadFailed;
+}
+
 export const useStore = create<AppState>()(
   persist(
     (set, get) => ({
@@ -156,18 +163,18 @@ export const useStore = create<AppState>()(
       personas: [],
       uiTheme: "dark",
       libraryFiles: [],
-      keepLibraryFile: (file) => {
+      keepLibraryFile: async (file) => {
         if (get().libraryFiles.some((item) => item.id === file.id)) return;
         const previous = get().libraryFiles;
         const next = [structuredClone(file), ...previous];
         if (new TextEncoder().encode(JSON.stringify(next)).byteLength > 2_000_000) throw new Error("Kept files and their versions exceed the 2 MB library limit. Download a backup or remove kept copies to make room.");
         set({ libraryFiles: next });
-        if (!libraryWasSaved(next)) {
+        if (!(await libraryWasSaved(next))) {
           set({ libraryFiles: previous });
           throw new Error("This browser could not save the file library. Download your file or a backup before closing this page.");
         }
       },
-      saveFileVersion: (file, filename, content, path) => {
+      saveFileVersion: async (file, filename, content, path) => {
         const base = get().libraryFiles.find((item) => item.id === file.id) ?? file;
         const last = base.versions[base.versions.length - 1];
         if (last.filename === filename && last.content === content && last.path === path) return last.id;
@@ -178,7 +185,7 @@ export const useStore = create<AppState>()(
         const next = [updated, ...previous.filter((item) => item.id !== file.id)];
         if (new TextEncoder().encode(JSON.stringify(next)).byteLength > 2_000_000) throw new Error("Kept files and their versions exceed the 2 MB library limit. Download a backup or remove kept copies to make room.");
         set({ libraryFiles: next });
-        if (!libraryWasSaved(next)) {
+        if (!(await libraryWasSaved(next))) {
           set({ libraryFiles: previous });
           throw new Error("This browser could not save the file library. Download your file or a backup before closing this page.");
         }
@@ -222,6 +229,23 @@ export const useStore = create<AppState>()(
           activeId: conv.id,
         }));
         return conv.id;
+      },
+      importConversations: (imported) => {
+        if (!imported.length) return 0;
+        const state = get();
+        const active = state.conversations.find((c) => c.id === state.activeId);
+        const fallback = active?.providerId ?? state.providers.find((p) => p.enabled)?.id ?? null;
+        const known = new Set(state.providers.map((p) => p.id));
+        const fixed = imported.map((c) =>
+          c.providerId && known.has(c.providerId)
+            ? c
+            : { ...c, providerId: fallback, model: c.providerId ? (active?.model ?? null) : c.model }
+        );
+        set((s) => ({
+          conversations: [...fixed, ...s.conversations.filter((c) => c.messages.length || c.id !== s.activeId)],
+          activeId: fixed[0].id,
+        }));
+        return fixed.length;
       },
       branchFromMessage: (convId, messageId, text) => {
         const source = get().conversations.find((conversation) => conversation.id === convId);
@@ -628,7 +652,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: "newfrontend-store",
-      storage: createJSONStorage(() => safeLocalStorage),
+      storage: createJSONStorage(() => idbStorage),
       partialize: (s) => ({
         providers: s.providers,
         conversations: s.conversations,
@@ -641,10 +665,12 @@ export const useStore = create<AppState>()(
         uiTheme: s.uiTheme,
         libraryFiles: s.libraryFiles,
       }),
-      onRehydrateStorage: () => (state) => {
+      onRehydrateStorage: () => (state, error) => {
+        if (error) loadFailed = true;
         // Notify subscribers via an action (which calls set) — a direct
         // `state.hydrated = true` mutation does not trigger a re-render.
-        state?.setHydrated();
+        // Called even on failure, so the app doesn't sit on "Loading…".
+        (state ?? useStore.getState()).setHydrated();
       },
     }
   )

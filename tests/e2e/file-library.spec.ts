@@ -141,10 +141,11 @@ test("file library selection downloads a ZIP on mobile", async ({ page }) => {
 test("a storage failure does not falsely report that a file was kept", async ({ page }) => {
   await seed(page);
   await page.evaluate(() => {
-    const original = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (key, value) {
+    // Saved data lives in IndexedDB; make every write there fail like a full disk.
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
       if (key === "newfrontend-store") throw new DOMException("Quota exceeded", "QuotaExceededError");
-      return original.call(this, key, value);
+      return original.call(this, value, key);
     };
   });
   const file = page.getByRole("region", { name: "Generated file: index.html", exact: true });

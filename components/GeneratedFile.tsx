@@ -63,9 +63,9 @@ export function GeneratedFile({ filename, content, record, pending = false }: { 
           <details ref={actionsRef} className="file-actions relative" onKeyDown={(event) => { if (event.key === "Escape" && event.currentTarget.open) { event.preventDefault(); event.stopPropagation(); event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
             <summary aria-label={`File actions for ${filename}`} title="More file actions"><MoreHorizontal size={19} /></summary>
             <div className="file-actions-panel">
-              {!kept && <button className="btn-ghost" disabled={pending || dirty} onClick={(event) => {
+              {!kept && <button className="btn-ghost" disabled={pending || dirty} onClick={async (event) => {
                 closeActions(event.currentTarget);
-                try { keep(base); setNotice("Kept in File library. This copy stays even if its chat is deleted."); setError(""); }
+                try { await keep(base); setNotice("Kept in File library. This copy stays even if its chat is deleted."); setError(""); }
                 catch (cause) { setError(cause instanceof Error ? cause.message : "Could not keep this file."); }
               }}><BookmarkPlus size={14} />Keep in library</button>}
               <button className="btn-ghost" disabled={pending} onClick={(event) => { closeActions(event.currentTarget); revise(); }}><Pencil size={14} />Revise with AI</button>
@@ -90,11 +90,11 @@ export function GeneratedFile({ filename, content, record, pending = false }: { 
           : ["pdf", "docx", "md", "markdown"].includes(format) ? <div className="document-stage"><article aria-label="Document preview" className="prose-chat document-paper"><ReactMarkdown remarkPlugins={[remarkGfm]}>{draft}</ReactMarkdown></article><p className="mt-4 text-center text-xs text-ink-muted">Document preview · Downloaded pagination may vary</p></div>
           : <CodePreview filename={actualName} content={draft} />}
         {dirty && <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button className="btn-primary text-xs" disabled={pending || !format} onClick={() => {
+          <button className="btn-primary text-xs" disabled={pending || !format} onClick={async () => {
             try {
               const path = safeProjectPath(name);
               if (!path) throw new Error("Use a relative filename or project path without parent directories.");
-              const id = saveVersion(file, actualName, draft, path.includes("/") ? path : undefined);
+              const id = await saveVersion(file, actualName, draft, path.includes("/") ? path : undefined);
               setSelected(id); setNotice("New version saved in File library."); setError("");
             } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save this version."); }
           }}>Save new version</button>

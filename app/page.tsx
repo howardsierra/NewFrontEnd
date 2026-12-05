@@ -27,9 +27,11 @@ export default function Page() {
   const setActive = useStore((s) => s.setActive);
 
   // Client-only gate. Renders the loading state on the server and on the first
-  // client render (so hydration matches), then flips true after mount — by
-  // which point zustand's synchronous localStorage rehydration has run.
-  const [mounted, setMounted] = useState(false);
+  // client render (so hydration matches), then waits for saved data to load
+  // from IndexedDB (asynchronous) before showing anything that uses it.
+  const [didMount, setMounted] = useState(false);
+  const hydrated = useStore((s) => s.hydrated);
+  const mounted = didMount && hydrated;
   // Devices that aren't signed in see the sign-in screen first.
   const [needsSignIn, setNeedsSignIn] = useState(false);
   useEffect(() => {
