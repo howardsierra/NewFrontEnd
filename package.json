@@ -19,6 +19,7 @@
     "@vercel/blob": "^2.8.0",
     "clsx": "2.1.1",
     "docx": "9.5.1",
+    "fflate": "^0.8.3",
     "highlight.js": "11.10.0",
     "jszip": "3.10.1",
     "lucide-react": "0.451.0",

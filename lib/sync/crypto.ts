@@ -1,3 +1,5 @@
+import { gunzipSync, gzipSync } from "fflate";
+
 // End-to-end encryption for cross-device sync.
 //
 // The passphrase never leaves the browser. From it we derive 64 bytes with
@@ -69,12 +71,18 @@ export function importKey(raw: Uint8Array): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
-async function pipe(data: Uint8Array, stream: CompressionStream | DecompressionStream) {
-  const out = new Response(new Blob([data]).stream().pipeThrough(stream));
+async function gzip(data: Uint8Array): Promise<Uint8Array> {
+  if (typeof CompressionStream === "undefined") return gzipSync(data);
+  const out = new Response(new Blob([data]).stream().pipeThrough(new CompressionStream("gzip")));
   return new Uint8Array(await out.arrayBuffer());
 }
 
-const canCompress = () => typeof CompressionStream !== "undefined";
+// Older phone browsers lack DecompressionStream; fall back to a JS gunzip.
+async function gunzip(data: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === "undefined") return gunzipSync(data);
+  const out = new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip")));
+  return new Uint8Array(await out.arrayBuffer());
+}
 
 /**
  * Encrypt a JSON value. `path` is bound in as associated data, so a blob
@@ -82,11 +90,8 @@ const canCompress = () => typeof CompressionStream !== "undefined";
  */
 export async function sealJson(key: CryptoKey, path: string, value: unknown): Promise<Uint8Array> {
   let body = enc.encode(JSON.stringify(value));
-  let format = FORMAT_JSON;
-  if (canCompress()) {
-    body = await pipe(body, new CompressionStream("gzip"));
-    format = FORMAT_GZIP;
-  }
+  const format = FORMAT_GZIP;
+  body = await gzip(body);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(
     await crypto.subtle.encrypt(
@@ -125,7 +130,7 @@ export async function openJson<T = unknown>(key: CryptoKey, path: string, data: 
   } catch {
     throw new WrongKeyError();
   }
-  if (format === FORMAT_GZIP) plain = await pipe(plain, new DecompressionStream("gzip"));
+  if (format === FORMAT_GZIP) plain = await gunzip(plain);
   return JSON.parse(dec.decode(plain)) as T;
 }
 

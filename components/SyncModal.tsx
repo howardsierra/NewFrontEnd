@@ -5,34 +5,22 @@ import { useStore } from "@/lib/store";
 import {
   deleteRemoteVault,
   disableSync,
-  enableSync,
-  isServerConfigured,
-  probeVault,
   syncNow,
   useSyncStatus,
   vaultFingerprint,
 } from "@/lib/sync/engine";
-import { generatePassphrase, normalizePassphrase } from "@/lib/sync/crypto";
+import { SignInForm } from "./SignIn";
 import {
   X,
   Cloud,
   CloudOff,
   RefreshCw,
-  Eye,
-  EyeOff,
-  Dices,
-  Copy,
-  Check,
-  Lock,
-  ShieldAlert,
   AlertTriangle,
   Loader2,
   Trash2,
   LogOut,
 } from "lucide-react";
 import clsx from "clsx";
-
-const MIN_LENGTH = 12;
 
 export function timeAgo(t?: number): string {
   if (!t) return "never";
@@ -54,209 +42,31 @@ export function SyncModal({ onClose }: { onClose: () => void }) {
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <div className="flex items-center gap-2">
             <Cloud size={18} className="text-accent-soft" />
-            <h2 className="text-base font-semibold">Sync across devices</h2>
+            <h2 className="text-base font-semibold">{enabled ? "Your account" : "Sign in"}</h2>
           </div>
           <button className="btn-ghost px-2" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
-        <div className="p-5">{enabled ? <Enabled /> : <Setup />}</div>
+        <div className="p-5">{enabled ? <Enabled onClose={onClose} /> : <Setup onClose={onClose} />}</div>
       </div>
     </div>
   );
 }
 
-function Setup() {
-  const [configured, setConfigured] = useState<boolean | null>(null);
-  const [pass, setPass] = useState("");
-  const [show, setShow] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Set when the passphrase didn't match any existing vault.
-  const [pending, setPending] = useState<Awaited<ReturnType<typeof probeVault>>["keys"] | null>(null);
-
-  useEffect(() => {
-    isServerConfigured().then(setConfigured);
-  }, []);
-
-  const tooShort = normalizePassphrase(pass).length < MIN_LENGTH;
-
-  const start = async () => {
-    setError(null);
-    setBusy(true);
-    try {
-      const { keys, exists } = await probeVault(pass);
-      if (exists) await enableSync(keys);
-      else setPending(keys);
-    } catch (e: any) {
-      setError(e?.message || "Couldn't reach sync storage.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const createNew = async () => {
-    if (!pending) return;
-    setBusy(true);
-    try {
-      await enableSync(pending);
-    } catch (e: any) {
-      setError(e?.message || "Couldn't turn on sync.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (pending) {
-    return (
-      <div className="space-y-4">
-        <div className="flex items-start gap-3 rounded-xl border border-line bg-bg-subtle/60 p-4">
-          <Cloud size={20} className="mt-0.5 shrink-0 text-accent-soft" />
-          <div className="text-sm">
-            <p className="font-medium text-ink">No synced data uses this passphrase yet.</p>
-            <p className="mt-1 text-ink-muted">
-              If this is your first device, start a new vault. If you already set up
-              sync elsewhere, go back and check the passphrase — a typo creates a
-              separate, empty vault.
-            </p>
-          </div>
-        </div>
-        {error && <ErrorBox message={error} />}
-        <div className="flex flex-wrap gap-2">
-          <button className="btn-primary text-sm" onClick={createNew} disabled={busy}>
-            {busy ? <Loader2 size={15} className="animate-spin" /> : <Cloud size={15} />}
-            Start a new vault
-          </button>
-          <button className="btn-soft text-sm" onClick={() => setPending(null)} disabled={busy}>
-            Re-check passphrase
-          </button>
-        </div>
-      </div>
-    );
-  }
-
+function Setup({ onClose }: { onClose: () => void }) {
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink-muted">
-        Keep your chats, images, providers and API keys, personas, presets, and
-        snippets the same on every device. Enter the same passphrase on each one.
+        Sign in with your password to keep chats, images, providers and keys, personas,
+        prompts, and presets the same on every device.
       </p>
-
-      <div className="flex items-start gap-2.5 rounded-xl border border-accent/25 bg-accent/[0.07] px-3.5 py-3 text-xs text-ink-muted">
-        <Lock size={15} className="mt-0.5 shrink-0 text-accent-soft" />
-        <p>
-          <span className="font-medium text-ink">End-to-end encrypted.</span> Everything
-          is encrypted in this browser with your passphrase before it&apos;s uploaded. The
-          server only stores scrambled data and never sees the passphrase.
-        </p>
-      </div>
-
-      {configured === false && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200/90">
-          <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-          <p>
-            Sync storage isn&apos;t connected to this deployment yet. In Vercel, create a
-            private Blob store and connect it to this project, then redeploy.
-          </p>
-        </div>
-      )}
-
-      <div>
-        <label className="mb-1.5 block text-xs font-medium text-ink-muted">Sync passphrase</label>
-        <div className="flex gap-2">
-          <div className="relative flex-1">
-            <input
-              type={show ? "text" : "password"}
-              value={pass}
-              onChange={(e) => {
-                setPass(e.target.value);
-                setError(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !tooShort && saved && !busy) start();
-              }}
-              placeholder={`At least ${MIN_LENGTH} characters`}
-              autoComplete="off"
-              spellCheck={false}
-              className="input pr-10 font-mono"
-            />
-            <button
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-faint hover:text-ink"
-              onClick={() => setShow((v) => !v)}
-              aria-label={show ? "Hide passphrase" : "Show passphrase"}
-            >
-              {show ? <EyeOff size={16} /> : <Eye size={16} />}
-            </button>
-          </div>
-          <button
-            className="btn-soft px-3"
-            title="Generate a strong passphrase"
-            onClick={() => {
-              setPass(generatePassphrase());
-              setShow(true);
-            }}
-          >
-            <Dices size={16} />
-          </button>
-          <button
-            className="btn-soft px-3"
-            title="Copy"
-            disabled={!pass}
-            onClick={() =>
-              navigator.clipboard.writeText(pass).then(() => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              })
-            }
-          >
-            {copied ? <Check size={16} className="text-green-400" /> : <Copy size={16} />}
-          </button>
-        </div>
-        {pass && tooShort && (
-          <p className="mt-1.5 text-[11px] text-ink-faint">
-            Use at least {MIN_LENGTH} characters, or tap the dice for a strong one.
-          </p>
-        )}
-      </div>
-
-      <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200/90">
-        <input
-          type="checkbox"
-          checked={saved}
-          onChange={(e) => setSaved(e.target.checked)}
-          className="mt-0.5 accent-accent"
-        />
-        <span className="flex gap-1.5">
-          <ShieldAlert size={15} className="shrink-0" />
-          I&apos;ve saved this passphrase somewhere safe. It can&apos;t be reset or recovered —
-          without it, synced data can&apos;t be decrypted.
-        </span>
-      </label>
-
-      {error && <ErrorBox message={error} />}
-
-      <button
-        className="btn-primary w-full text-sm"
-        disabled={tooShort || !saved || busy || configured === false}
-        onClick={start}
-      >
-        {busy ? (
-          <>
-            <Loader2 size={15} className="animate-spin" /> Unlocking…
-          </>
-        ) : (
-          <>
-            <Cloud size={15} /> Turn on sync
-          </>
-        )}
-      </button>
+      <SignInForm onSignedIn={onClose} />
     </div>
   );
 }
 
-function Enabled() {
+function Enabled({ onClose }: { onClose: () => void }) {
   const status = useSyncStatus();
   const conversations = useStore((s) => s.conversations);
   const providers = useStore((s) => s.providers);
@@ -295,7 +105,7 @@ function Enabled() {
               ? "Syncing…"
               : status.phase === "error"
                 ? "Sync paused"
-                : "Sync is on"}
+                : "Signed in · syncing automatically"}
           </p>
           <p className="text-xs text-ink-faint">
             Last synced {timeAgo(status.lastSync)} · {chatCount} chats · {providers.length} providers
@@ -316,7 +126,7 @@ function Enabled() {
       <div className="rounded-xl border border-line bg-bg-subtle/60 px-4 py-3 text-xs">
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium text-ink">In your vault</span>
-          <span className="font-mono text-ink-faint" title="Same on every device using this passphrase">
+          <span className="font-mono text-ink-faint" title="Same on every device signed in with this password">
             Vault {vaultFingerprint(status.vault)}
           </span>
         </div>
@@ -326,14 +136,14 @@ function Enabled() {
             : "Tap Sync now to check."}
         </p>
         <p className="mt-1 text-[11px] text-ink-faint">
-          Every device on the same passphrase shows the same vault code.
+          Every device signed in with the same password shows the same code.
         </p>
       </div>
 
       <p className="text-xs text-ink-muted">
         Changes sync automatically a few seconds after you make them, and whenever
         you come back to this tab. To add another device, open Flux.AI there and
-        enter the same passphrase.
+        sign in with the same password.
       </p>
 
       <div className="h-px bg-line" />
@@ -341,10 +151,13 @@ function Enabled() {
       <div className="space-y-2">
         <button
           className="btn-ghost w-full justify-start text-sm"
-          onClick={() => disableSync()}
+          onClick={() => {
+            disableSync();
+            onClose();
+          }}
         >
           <LogOut size={15} />
-          Turn off sync on this device
+          Sign out of this device
           <span className="ml-auto text-[11px] text-ink-faint">keeps local data</span>
         </button>
 

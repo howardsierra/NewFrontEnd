@@ -235,12 +235,12 @@ function SyncCard({ onClick }: { onClick: () => void }) {
   const off = status.phase === "off";
   const Icon = status.phase === "error" ? CloudOff : status.phase === "syncing" ? RefreshCw : Cloud;
   const subtitle = off
-    ? "This device only · set up sync"
+    ? "Not signed in · tap to sign in"
     : status.phase === "syncing"
       ? "Syncing…"
       : status.phase === "error"
-        ? "Sync paused · tap for details"
-        : `Synced ${timeAgo(status.lastSync)}`;
+        ? "Signed in · sync paused, tap for details"
+        : `Signed in · synced ${timeAgo(status.lastSync)}`;
 
   return (
     <button
@@ -265,7 +265,7 @@ function SyncCard({ onClick }: { onClick: () => void }) {
       </span>
       <div className="min-w-0 leading-tight">
         <div className="truncate text-xs font-medium text-ink">
-          {off ? "Local workspace" : "Synced workspace"}
+          {off ? "This device only" : "Your account"}
         </div>
         <div className="truncate text-[11px] text-ink-muted">{subtitle}</div>
       </div>
