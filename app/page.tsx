@@ -14,6 +14,7 @@ import { ThemeBuilder } from "@/components/ThemeBuilder";
 import { RegexBuilder } from "@/components/RegexBuilder";
 import { PersonaBuilder } from "@/components/PersonaBuilder";
 import { SyncModal } from "@/components/SyncModal";
+import { SignInScreen, isLocalOnly } from "@/components/SignIn";
 import { useAutoSync } from "@/lib/sync/useAutoSync";
 import { isSyncEnabled } from "@/lib/sync/engine";
 import { Sparkles } from "lucide-react";
@@ -29,7 +30,12 @@ export default function Page() {
   // client render (so hydration matches), then flips true after mount — by
   // which point zustand's synchronous localStorage rehydration has run.
   const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  // Devices that aren't signed in see the sign-in screen first.
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  useEffect(() => {
+    setNeedsSignIn(!isSyncEnabled() && !isLocalOnly());
+    setMounted(true);
+  }, []);
 
   // Apply the chosen UI theme to the document root.
   const uiTheme = useStore((s) => s.uiTheme);
@@ -130,6 +136,8 @@ export default function Page() {
       </div>
     );
   }
+
+  if (needsSignIn) return <SignInScreen onDone={() => setNeedsSignIn(false)} />;
 
   return (
     <div className="flex h-dvh overflow-hidden">

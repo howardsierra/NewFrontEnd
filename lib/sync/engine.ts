@@ -24,6 +24,7 @@ import {
   sealJson,
   stableStringify,
 } from "./crypto";
+import { stripSavedImages } from "../safeStorage";
 import { mergeCollection, Stamp, StampMap, TombMap } from "./merge";
 
 export const SETTINGS = [
@@ -58,6 +59,8 @@ interface LocalSync {
 }
 
 const LOCAL_KEY = "flux-sync";
+/** The app store's localStorage key (see lib/store.ts). */
+const STORE_KEY = "newfrontend-store";
 /** A message still marked streaming after this long was interrupted by a reload. */
 const STALE_STREAM_MS = 10 * 60 * 1000;
 
@@ -110,11 +113,29 @@ function loadLocal(): LocalSync | null {
   }
 }
 
-function saveLocal(v: LocalSync) {
+/**
+ * Save sync state. If browser storage is full (common on phones holding many
+ * chat images), free room by dropping image data from the saved chat history
+ * (the images stay in the vault and reload on demand) and try again.
+ */
+function saveLocal(v: LocalSync): boolean {
+  const value = JSON.stringify(v);
   try {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(v));
+    localStorage.setItem(LOCAL_KEY, value);
+    return true;
   } catch {
-    /* quota: the next sync re-derives everything it needs */
+    /* fall through and make room */
+  }
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const data = JSON.parse(raw);
+      if (stripSavedImages(data.state, 0)) localStorage.setItem(STORE_KEY, JSON.stringify(data));
+    }
+    localStorage.setItem(LOCAL_KEY, value);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -579,15 +600,22 @@ export async function probeVault(passphrase: string) {
 }
 
 export async function enableSync(keys: { rawKey: string; vaultId: string }) {
-  saveLocal({
+  const saved = saveLocal({
     vault: keys.vaultId,
     rawKey: keys.rawKey,
     track: emptyColls<StampMap>(() => ({})),
     tomb: emptyColls<TombMap>(() => ({})),
     images: [],
   });
+  if (!saved || !loadLocal()) {
+    throw new Error(
+      "This browser's storage is full, so it couldn't stay signed in. Delete a few old chats (or clear this site's data), then try again."
+    );
+  }
   useSyncStatus.setState({ phase: "idle", vault: keys.vaultId, error: undefined, remote: undefined });
   await syncNow({ recover: true });
+  const status = useSyncStatus.getState();
+  if (status.phase === "error") throw new Error(status.error || "Sync failed.");
 }
 
 /** Stop syncing on this device. Local data stays; server data stays. */
