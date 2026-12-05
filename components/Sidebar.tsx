@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
 import { useSyncStatus } from "@/lib/sync/engine";
 import { timeAgo } from "./SyncModal";
+import { ImportChatButton } from "./ImportChat";
 import {
   Plus,
   Sparkles,
@@ -79,9 +80,9 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="px-3">
+      <div className="relative flex gap-2 px-3">
         <button
-          className="btn-primary w-full"
+          className="btn-primary min-w-0 flex-1"
           onClick={() => {
             newConversation();
             onClose?.();
@@ -92,6 +93,7 @@ export function Sidebar({
             ⌘/Ctrl K
           </kbd>
         </button>
+        <ImportChatButton />
       </div>
 
       <div className="mx-3 mt-2">

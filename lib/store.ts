@@ -83,6 +83,8 @@ interface AppState {
 
   // conversation actions
   newConversation: () => string;
+  /** Add imported chats at the top and open the first; returns how many were added. */
+  importConversations: (conversations: Conversation[]) => number;
   removeConversation: (id: string) => void;
   branchFromMessage: (convId: string, messageId: string, text: string) => string;
   setActive: (id: string) => void;
@@ -222,6 +224,23 @@ export const useStore = create<AppState>()(
           activeId: conv.id,
         }));
         return conv.id;
+      },
+      importConversations: (imported) => {
+        if (!imported.length) return 0;
+        const state = get();
+        const active = state.conversations.find((c) => c.id === state.activeId);
+        const fallback = active?.providerId ?? state.providers.find((p) => p.enabled)?.id ?? null;
+        const known = new Set(state.providers.map((p) => p.id));
+        const fixed = imported.map((c) =>
+          c.providerId && known.has(c.providerId)
+            ? c
+            : { ...c, providerId: fallback, model: c.providerId ? (active?.model ?? null) : c.model }
+        );
+        set((s) => ({
+          conversations: [...fixed, ...s.conversations.filter((c) => c.messages.length || c.id !== s.activeId)],
+          activeId: fixed[0].id,
+        }));
+        return fixed.length;
       },
       branchFromMessage: (convId, messageId, text) => {
         const source = get().conversations.find((conversation) => conversation.id === convId);
