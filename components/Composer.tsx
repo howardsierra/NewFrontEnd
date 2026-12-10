@@ -46,9 +46,10 @@ export function Composer({
   conversationId: string;
   busy: boolean;
   disabled: boolean;
-  onSend: (text: string, attachments: Attachment[], revisionOf?: string) => void;
+  /** Returns false if the message wasn't sent; the composer then keeps your text. */
+  onSend: (text: string, attachments: Attachment[], revisionOf?: string) => boolean;
   onStop: () => void;
-  onGenerateImage: (prompt: string, size: string) => void;
+  onGenerateImage: (prompt: string, size: string) => boolean;
   /** Shown when an image is attached but the selected model can't see images. */
   imageWarning?: string;
 }) {
@@ -212,14 +213,14 @@ export function Composer({
     if (disabled || busy || parsingRef.current) return;
     if (imageMode) {
       if (!text.trim()) return;
-      onGenerateImage(text.trim(), imageSize);
+      if (!onGenerateImage(text.trim(), imageSize)) return;
       setLaunchKey((k) => k + 1);
       setText("");
       if (textarea.current) textarea.current.style.height = "auto";
       return;
     }
     if (!text.trim() && attachments.length === 0) return;
-    onSend(text.trim(), attachments, revisionOf);
+    if (!onSend(text.trim(), attachments, revisionOf)) return;
     setRevisionOf(undefined);
     setLaunchKey((k) => k + 1);
     setText("");
@@ -479,7 +480,7 @@ export function Composer({
                 ? "Add a provider and model to start chatting…"
                 : imageMode
                   ? "Describe an image to generate…"
-                  : "Send a message…  (Enter to send · Shift+Enter newline · / for snippets)"
+                  : "Send a message…"
             }
             rows={1}
             className="max-h-[260px] flex-1 resize-none bg-transparent py-2 text-[15px] text-ink outline-none placeholder:text-ink-faint"

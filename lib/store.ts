@@ -1,10 +1,11 @@
 "use client";
 
 import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 import { nanoid } from "nanoid";
 import type { LibraryFile } from "./file-library";
 import { branchConversation } from "./branch";
+import { deleteMessages, switchVersion, truncateAt } from "./versions";
 import {
   Conversation,
   ProviderConfig,
@@ -98,6 +99,16 @@ interface AppState {
   appendReasoning: (convId: string, msgId: string, chunk: string) => void;
   patchMessage: (convId: string, msgId: string, patch: Partial<ChatMessage>) => void;
   removeMessage: (convId: string, msgId: string) => void;
+  /** Replace a conversation with `fn(conversation)` (bumps updatedAt). */
+  updateConversation: (convId: string, fn: (c: Conversation) => Conversation) => void;
+  /** Delete this message and every message after it. */
+  deleteFromMessage: (convId: string, msgId: string) => void;
+  /** Delete exactly these messages. */
+  deleteMessageIds: (convId: string, ids: string[]) => void;
+  /** Show another version of the chat from a fork point. */
+  switchMessageVersion: (convId: string, key: string, to: number) => void;
+  /** Put back a conversation exactly as it was (Undo). */
+  restoreConversation: (conv: Conversation) => void;
 
   setModelCache: (providerId: string, models: ModelInfo[]) => void;
 
@@ -338,10 +349,28 @@ export const useStore = create<AppState>()(
       removeMessage: (convId, msgId) =>
         set((s) => ({
           conversations: s.conversations.map((c) =>
-            c.id === convId
-              ? { ...c, messages: c.messages.filter((m) => m.id !== msgId) }
-              : c
+            c.id === convId ? deleteMessages(c, new Set([msgId])) : c
           ),
+        })),
+      updateConversation: (convId, fn) =>
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === convId ? { ...fn(c), updatedAt: Date.now() } : c
+          ),
+        })),
+      deleteFromMessage: (convId, msgId) =>
+        get().updateConversation(convId, (c) =>
+          truncateAt(c, c.messages.findIndex((m) => m.id === msgId))
+        ),
+      deleteMessageIds: (convId, ids) =>
+        get().updateConversation(convId, (c) => deleteMessages(c, new Set(ids))),
+      switchMessageVersion: (convId, key, to) =>
+        get().updateConversation(convId, (c) => switchVersion(c, key, to)),
+      restoreConversation: (conv) =>
+        set((s) => ({
+          conversations: s.conversations.some((c) => c.id === conv.id)
+            ? s.conversations.map((c) => (c.id === conv.id ? { ...conv, updatedAt: Date.now() } : c))
+            : [{ ...conv, updatedAt: Date.now() }, ...s.conversations],
         })),
 
       setModelCache: (providerId, models) =>
@@ -652,7 +681,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: "newfrontend-store",
-      storage: createJSONStorage(() => idbStorage),
+      storage: idbStorage,
       partialize: (s) => ({
         providers: s.providers,
         conversations: s.conversations,
@@ -667,6 +696,31 @@ export const useStore = create<AppState>()(
       }),
       onRehydrateStorage: () => (state, error) => {
         if (error) loadFailed = true;
+        // A reply still marked "streaming" after loading was cut off by a
+        // reload or closed tab; nothing is streaming it any more.
+        if (state?.conversations.some((c) => c.messages.some((m) => m.streaming))) {
+          useStore.setState({
+            conversations: state.conversations.map((c) =>
+              c.messages.some((m) => m.streaming)
+                ? {
+                    ...c,
+                    messages: c.messages.map((m) =>
+                      m.streaming
+                        ? {
+                            ...m,
+                            streaming: false,
+                            error: m.content
+                              ? "This reply was cut off when the page closed. The partial reply is kept."
+                              : "This reply was cut off when the page closed.",
+                            errorCode: "interrupted",
+                          }
+                        : m
+                    ),
+                  }
+                : c
+            ),
+          });
+        }
         // Notify subscribers via an action (which calls set) — a direct
         // `state.hydrated = true` mutation does not trigger a re-render.
         // Called even on failure, so the app doesn't sit on "Loading…".

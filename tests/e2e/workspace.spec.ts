@@ -22,27 +22,42 @@ async function seed(page: Page, populated = false) {
 }
 const reply = (text: string) => JSON.stringify({ t: "d", v: text }) + "\n";
 
-/** The app saves to IndexedDB (falling back to the localStorage seed before its first save). */
+/** Saved state, as the app stores it in IndexedDB: settings plus one record per chat. */
 const readSaved = (page: Page) => page.evaluate(() => new Promise<any>((resolve, reject) => {
   const open = indexedDB.open("flux-ai", 1);
   open.onupgradeneeded = () => open.result.createObjectStore("kv");
   open.onerror = () => reject(open.error);
   open.onsuccess = () => {
-    const get = open.result.transaction("kv").objectStore("kv").get("newfrontend-store");
-    get.onsuccess = () => resolve(JSON.parse(get.result ?? localStorage.getItem("newfrontend-store")!));
-    get.onerror = () => reject(get.error);
+    const store = open.result.transaction("kv").objectStore("kv");
+    const main = store.get("newfrontend-store");
+    main.onsuccess = () => {
+      const data = JSON.parse(main.result ?? localStorage.getItem("newfrontend-store")!);
+      const ids: string[] | undefined = data.state.convIds;
+      if (!ids) return resolve(data);
+      const conversations: unknown[] = [];
+      let left = ids.length;
+      ids.forEach((id, i) => {
+        const r = store.get(`newfrontend-store:conv:${id}`);
+        r.onsuccess = () => { conversations[i] = JSON.parse(r.result); if (--left === 0) resolve({ ...data, state: { ...data.state, conversations } }); };
+        r.onerror = () => reject(r.error);
+      });
+      if (!ids.length) resolve({ ...data, state: { ...data.state, conversations } });
+    };
+    main.onerror = () => reject(main.error);
   };
 }));
-const writeSaved = (page: Page, data: unknown) => page.evaluate((value) => new Promise<void>((resolve, reject) => {
+const writeSaved = (page: Page, data: any) => page.evaluate((value) => new Promise<void>((resolve, reject) => {
   const open = indexedDB.open("flux-ai", 1);
   open.onupgradeneeded = () => open.result.createObjectStore("kv");
   open.onsuccess = () => {
     const tx = open.result.transaction("kv", "readwrite");
-    tx.objectStore("kv").put(value, "newfrontend-store");
+    const { conversations, ...rest } = value.state;
+    tx.objectStore("kv").put(JSON.stringify({ ...value, state: { ...rest, convIds: conversations.map((c: { id: string }) => c.id) } }), "newfrontend-store");
+    for (const c of conversations) tx.objectStore("kv").put(JSON.stringify(c), `newfrontend-store:conv:${c.id}`);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   };
-}), JSON.stringify(data));
+}), data);
 
 test("edit & branch sends prior context, preserves the original, and persists both chats", async ({ page }) => {
   await seed(page, true);
@@ -51,8 +66,8 @@ test("edit & branch sends prior context, preserves the original, and persists bo
     sent = route.request().postDataJSON();
     return route.fulfill({ contentType: "application/x-ndjson", body: reply("A new ending") });
   });
-  await page.getByRole("button", { name: "Edit & branch", exact: true }).last().click();
-  await page.getByRole("textbox", { name: "Edit prompt in a new branch" }).fill("Revised ending");
+  await page.getByRole("button", { name: "Branch into a new chat", exact: true }).last().click();
+  await page.getByRole("textbox", { name: "Branch into a new chat" }).fill("Revised ending");
   await page.getByRole("button", { name: "Branch & send" }).click();
   await expect(page.getByText("A new ending", { exact: true })).toBeVisible();
   expect(sent?.messages[0].content).toContain("Be concise");
@@ -65,15 +80,16 @@ test("edit & branch sends prior context, preserves the original, and persists bo
   await expect(page.getByRole("button", { name: "Original chat · branch", exact: true })).toBeVisible();
 });
 
-test("cancelling an edit creates no branch or request", async ({ page }) => {
+test("cancelling an edit creates no version, branch or request", async ({ page }) => {
   await seed(page, true);
   let calls = 0;
   page.on("request", request => { if (request.url().endsWith("/api/chat")) calls++; });
-  await page.getByRole("button", { name: "Edit & branch", exact: true }).first().click();
-  await page.getByRole("textbox", { name: "Edit prompt in a new branch" }).fill("Discard me");
+  await page.getByRole("button", { name: "Edit (keeps the original as another version)", exact: true }).first().click();
+  await page.getByRole("textbox", { name: "Edit message" }).fill("Discard me");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByText("Keep this answer", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: / · branch$/ })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Versions" })).toHaveCount(0);
   expect(calls).toBe(0);
 });
 
@@ -177,8 +193,8 @@ test("branch editor and navigation work on a narrow mobile screen", async ({ pag
   await page.setViewportSize({ width: 390, height: 844 });
   await seed(page, true);
   await page.route("**/api/chat", route => route.fulfill({ contentType: "application/x-ndjson", body: reply("Mobile branch answer") }));
-  await page.getByRole("button", { name: "Edit & branch", exact: true }).last().click();
-  await page.getByRole("textbox", { name: "Edit prompt in a new branch" }).fill("Mobile edit");
+  await page.getByRole("button", { name: "Branch into a new chat", exact: true }).last().click();
+  await page.getByRole("textbox", { name: "Branch into a new chat" }).fill("Mobile edit");
   await page.getByRole("button", { name: "Branch & send" }).click();
   await expect(page.getByText("Mobile branch answer", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -197,7 +213,7 @@ test("missing images explain why branching is blocked without creating an incomp
   data.state.conversations[0].messages[0].attachments = [{ id: "missing", kind: "image", name: "remote.png", mime: "image/png", size: 1 }];
   await writeSaved(page, data);
   await page.reload();
-  await page.getByRole("button", { name: "Edit & branch", exact: true }).last().click();
+  await page.getByRole("button", { name: "Branch into a new chat", exact: true }).last().click();
   await page.getByRole("button", { name: "Branch & send" }).click();
   await expect(page.getByText(/An image in this history is not available/)).toBeVisible();
   await expect(page.getByRole("button", { name: / · branch$/ })).toHaveCount(0);

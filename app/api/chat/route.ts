@@ -31,12 +31,18 @@ export async function POST(request: NextRequest) {
     return json({ error: e.message || "Could not build request." }, 400);
   }
 
+  // Cancelled when the user presses Stop or leaves, so the provider stops
+  // generating (and billing) too.
+  const upstreamAbort = new AbortController();
+  request.signal?.addEventListener("abort", () => upstreamAbort.abort());
+
   let upstream: Response;
   try {
     upstream = await fetch(call.url, {
       method: "POST",
       headers: call.headers,
       body: call.body,
+      signal: upstreamAbort.signal,
     });
   } catch (e: any) {
     return json(
@@ -59,10 +65,22 @@ export async function POST(request: NextRequest) {
   const contentType = upstream.headers.get("content-type") || "";
 
   // NDJSON stream: one JSON event per line. See StreamEvent in lib/types.
+  let ping: ReturnType<typeof setInterval> | undefined;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const emit = (obj: unknown) =>
-        controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
+      let closed = false;
+      const emit = (obj: unknown) => {
+        if (!closed) controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
+      };
+      // Keep-alive while a model thinks without streaming anything, so the
+      // client can tell "slow" apart from "connection died".
+      ping = setInterval(() => {
+        try {
+          emit({ t: "p" });
+        } catch {
+          /* client went away */
+        }
+      }, 10_000);
       const diag: StreamDiagnostics = { raw: "" };
       let textChars = 0;
       let reasoningChars = 0;
@@ -90,8 +108,18 @@ export async function POST(request: NextRequest) {
       } catch (e: any) {
         emit({ t: "e", v: e.message || "stream interrupted" });
       } finally {
-        controller.close();
+        clearInterval(ping);
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          /* already cancelled by the client */
+        }
       }
+    },
+    cancel() {
+      clearInterval(ping);
+      upstreamAbort.abort();
     },
   });
 

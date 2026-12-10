@@ -90,7 +90,8 @@ export type StreamEvent =
   | { t: "d"; v: string } // text delta
   | { t: "r"; v: string } // reasoning / "thinking" delta
   | { t: "u"; in: number; out: number } // usage
-  | { t: "e"; v: string }; // error
+  | { t: "e"; v: string } // error
+  | { t: "p" }; // keep-alive while the model is working silently
 
 export interface GenerationParams {
   temperature: number;
@@ -110,6 +111,17 @@ export interface Conversation {
   params: GenerationParams;
   createdAt: number;
   updatedAt: number;
+  /**
+   * Other versions of the chat from a point onward (edits and regenerations),
+   * keyed by the id of the message just before the fork ("^" for the start).
+   * The active version lives in `messages`; its slot in `tails` is empty.
+   */
+  alternates?: Record<string, MessageVersions>;
+}
+
+export interface MessageVersions {
+  tails: ChatMessage[][];
+  active: number;
 }
 
 /** Request body sent from the client to /api/chat. */
