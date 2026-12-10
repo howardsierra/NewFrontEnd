@@ -49,6 +49,50 @@ export function restoreSnapshot(current: Conversation | undefined, snapshot: Con
   };
 }
 
+/**
+ * Add the other copy's new messages to `base` without ever splitting a turn.
+ *
+ * Each run of new messages goes after the last message the two copies share
+ * before it. If the base also gained messages there, the run goes before or
+ * after them by time, but only at a turn boundary (a message you sent), so a
+ * question always stays directly above its answer, even when the two
+ * devices' clocks disagree.
+ */
+function interleave(base: ChatMessage[], other: ChatMessage[], isNew: (m: ChatMessage) => boolean): ChatMessage[] {
+  const result = [...base];
+  const inResult = new Set(result.map((m) => m.id));
+  let k = 0;
+  while (k < other.length) {
+    if (!isNew(other[k]) || inResult.has(other[k].id)) {
+      k++;
+      continue;
+    }
+    const run: ChatMessage[] = [];
+    let j = k;
+    while (j < other.length && isNew(other[j]) && !inResult.has(other[j].id)) run.push(other[j++]);
+    // After the nearest earlier message both copies have…
+    let at = 0;
+    for (let q = k - 1; q >= 0; q--) {
+      const idx = result.findIndex((m) => m.id === other[q].id);
+      if (idx >= 0) {
+        at = idx + 1;
+        break;
+      }
+    }
+    // …then past the base's own newer turns that started earlier.
+    while (at < result.length && result[at].createdAt <= run[0].createdAt) {
+      at++;
+      while (at < result.length && result[at].role !== "user") at++;
+    }
+    // Never land between a question and its reply.
+    while (at < result.length && at > 0 && result[at].role !== "user") at++;
+    result.splice(at, 0, ...run);
+    for (const m of run) inResult.add(m.id);
+    k = j;
+  }
+  return result;
+}
+
 /** The messages after fork `key` in whichever sequence (visible or a stored version) contains it. */
 function followingInSecondary(conv: Conversation, key: string): ChatMessage[] {
   if (key === ROOT) return conv.messages;
@@ -99,13 +143,11 @@ export function mergeConversations(primary: Conversation, secondary: Conversatio
       for (const m of version) known.add(m.id);
     }
   }
-  const extras = secondary.messages.filter((m) => !known.has(m.id) && alive(m));
-
-  // Keep the primary's order and slot the other device's messages in by time.
-  const messages = [...primary.messages.filter(alive), ...extras]
-    .map((m, i) => ({ m, i }))
-    .sort((a, b) => a.m.createdAt - b.m.createdAt || a.i - b.i)
-    .map(({ m }) => withRestore(m));
+  const messages = interleave(
+    primary.messages.filter(alive).map(withRestore),
+    secondary.messages,
+    (m) => !known.has(m.id) && alive(m)
+  ).map(withRestore);
 
   return pruneAlternates({
     ...primary,

@@ -62,3 +62,21 @@ test("merging is stable: merging a chat with itself changes nothing", () => {
   const c = chat([...base, msg("u2", 10)]);
   assert.deepEqual(mergeConversations(c, c).messages, c.messages);
 });
+
+test("a question always stays with its answer, even when the devices' clocks disagree", () => {
+  const laptop = chat([...base, msg("u2", 100), msg("a2", 101)]);
+  // The phone's clock runs a minute behind: its turn looks older than the laptop's.
+  const phone = chat([...base, msg("u3", 40), msg("a3", 41)]);
+  for (const merged of [mergeConversations(laptop, phone), mergeConversations(phone, laptop)]) {
+    const order = ids(merged).split(",");
+    assert.equal(order.length, 6);
+    assert.equal(order.indexOf("a2"), order.indexOf("u2") + 1);
+    assert.equal(order.indexOf("a3"), order.indexOf("u3") + 1);
+    assert.deepEqual(order.slice(0, 2), ["u1", "a1"]);
+  }
+  // Even a skewed timestamp landing mid-turn doesn't split it.
+  const mid = chat([...base, msg("u4", 100.5), msg("a4", 100.6)]);
+  const order = ids(mergeConversations(laptop, mid)).split(",");
+  assert.equal(order.indexOf("a2"), order.indexOf("u2") + 1);
+  assert.equal(order.indexOf("a4"), order.indexOf("u4") + 1);
+});
