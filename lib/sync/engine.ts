@@ -25,6 +25,7 @@ import {
   stableStringify,
 } from "./crypto";
 import { stripSavedImages } from "../safeStorage";
+import { hiddenMessages, mapAllMessages } from "../versions";
 import { mergeCollection, Stamp, StampMap, TombMap } from "./merge";
 
 export const SETTINGS = [
@@ -157,21 +158,18 @@ export function initSyncStatus() {
 
 /** Conversation without device-local noise: image bytes and streaming flags. */
 function portableConv(c: Conversation): Conversation {
-  return {
-    ...c,
-    messages: c.messages.map((m) => {
-      const { streaming: _s, ...rest } = m;
-      return rest.attachments
-        ? {
-            ...rest,
-            attachments: rest.attachments.map((a) => {
-              const { dataUrl: _d, ...att } = a;
-              return att as Attachment;
-            }),
-          }
-        : rest;
-    }),
-  };
+  return mapAllMessages(c, (m) => {
+    const { streaming: _s, ...rest } = m;
+    return rest.attachments
+      ? {
+          ...rest,
+          attachments: rest.attachments.map((a) => {
+            const { dataUrl: _d, ...att } = a;
+            return att as Attachment;
+          }),
+        }
+      : rest;
+  });
 }
 
 const hashCache = new WeakMap<object, string>();
@@ -502,23 +500,15 @@ function applyToStore(
 /** Pulled chats arrive without image bytes; reuse any this device already has. */
 function keepLocalImages(incoming: Conversation, existing: Conversation): Conversation {
   const have = new Map<string, string>();
-  for (const m of existing.messages) {
+  for (const m of [...existing.messages, ...hiddenMessages(existing)]) {
     for (const a of m.attachments ?? []) if (a.dataUrl) have.set(a.id, a.dataUrl);
   }
   if (!have.size) return incoming;
-  return {
-    ...incoming,
-    messages: incoming.messages.map((m) =>
-      m.attachments
-        ? {
-            ...m,
-            attachments: m.attachments.map((a) =>
-              have.has(a.id) ? { ...a, dataUrl: have.get(a.id) } : a
-            ),
-          }
-        : m
-    ),
-  };
+  return mapAllMessages(incoming, (m) =>
+    m.attachments?.some((a) => have.has(a.id))
+      ? { ...m, attachments: m.attachments.map((a) => (have.has(a.id) ? { ...a, dataUrl: have.get(a.id) } : a)) }
+      : m
+  );
 }
 
 // ---------- public API ----------

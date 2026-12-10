@@ -16,6 +16,7 @@ export function branchConversation(source: Conversation, messageId: string, text
     ...source,
     id: nanoid(),
     title: `${source.title.replace(/ · branch$/, "")} · branch`,
+    alternates: undefined,
     params: { ...source.params },
     messages: history.map((message, i) => ({
       ...message,
