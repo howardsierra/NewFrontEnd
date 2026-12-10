@@ -178,7 +178,12 @@ function schedule(value: Snapshot) {
   const sinceLast = Date.now() - lastWriteAt;
   lastWriteAt = Date.now();
   const delay = isStreaming(value) ? STREAMING_DELAY_MS : sinceLast > WRITE_DELAY_MS ? 0 : WRITE_DELAY_MS;
-  timer = setTimeout(() => void flush(), delay);
+  // Saving a long chat takes a moment of main-thread work; do it when the
+  // browser is idle (within a second) so it never lands on a tap or keystroke.
+  timer = setTimeout(() => {
+    if (typeof requestIdleCallback === "function") requestIdleCallback(() => void flush(), { timeout: 1000 });
+    else void flush();
+  }, delay);
 }
 
 /**

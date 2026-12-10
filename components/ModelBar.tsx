@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "@/lib/store";
 import { PROVIDER_META, FALLBACK_MODELS } from "@/lib/providers";
 import type { Conversation, ModelInfo } from "@/lib/types";
@@ -185,9 +185,12 @@ function ThemeToggle() {
 }
 
 function TokenMeter({ conv }: { conv: Conversation }) {
-  const usage = conversationUsage(conv);
-  const contextEst = estimateContextTokens(conv);
-  const cost = conversationCost(conv);
+  const { usage, contextEst, cost } = useMemo(
+    () => ({ usage: conversationUsage(conv), contextEst: estimateContextTokens(conv), cost: conversationCost(conv) }),
+    // Only the messages and system prompt affect these numbers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [conv.messages, conv.params.systemPrompt]
+  );
 
   return (
     <div
@@ -217,6 +220,12 @@ function TokenMeter({ conv }: { conv: Conversation }) {
     </div>
   );
 }
+
+/** Phones and tablets: don't pop the keyboard open just because a menu opened. */
+const isTouch = () => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
+
+/** Models drawn at first in the picker; the rest via "Show more" or search. */
+const MODEL_PAGE = 100;
 
 function ModelPicker({
   conv,
@@ -283,9 +292,19 @@ function ModelPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider?.id]);
 
-  const filtered = query
-    ? models.filter((m) => m.id.toLowerCase().includes(query.toLowerCase()))
-    : models;
+  // Typing stays responsive: the list catches up with the query in the
+  // background, and only the first matches are drawn (lists run to hundreds).
+  const deferredQuery = useDeferredValue(query);
+  const [limit, setLimit] = useState(MODEL_PAGE);
+  const filtered = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase();
+    const list = q ? models.filter((m) => m.id.toLowerCase().includes(q)) : models;
+    // Keep the current model at the top so it's always one tap away.
+    const current = list.find((m) => m.id === conv.model);
+    return current ? [current, ...list.filter((m) => m !== current)] : list;
+  }, [models, deferredQuery, conv.model]);
+  useEffect(() => setLimit(MODEL_PAGE), [deferredQuery]);
+  const visible = filtered.slice(0, limit);
 
   return (
     <Dropdown
@@ -303,7 +322,7 @@ function ModelPicker({
                 className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint"
               />
               <input
-                autoFocus
+                autoFocus={!isTouch()}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search or type a model id…"
@@ -339,7 +358,7 @@ function ModelPicker({
                   : "No models cached. Hit refresh."}
               </p>
             )}
-            {filtered.map((m) => (
+            {visible.map((m) => (
               <button
                 key={m.id}
                 className={clsx(
@@ -362,6 +381,14 @@ function ModelPicker({
                 </span>
               </button>
             ))}
+            {filtered.length > visible.length && (
+              <button
+                className="w-full px-3 py-2 text-left text-xs text-accent-soft hover:bg-bg-elevated"
+                onClick={() => setLimit((n) => n + MODEL_PAGE * 2)}
+              >
+                Show more ({filtered.length - visible.length} not shown) — or type to search
+              </button>
+            )}
           </div>
         </div>
       )}

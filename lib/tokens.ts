@@ -9,12 +9,40 @@ export function estimateTokens(text: string): number {
   if (!text) return 0;
   // ~4 chars/token on average, but also bound by word count.
   const byChars = text.length / 4;
-  const byWords = text.trim().split(/\s+/).length * 1.33;
+  const byWords = countWords(text) * 1.33;
   return Math.ceil((byChars + byWords) / 2);
 }
 
+/** Whitespace-separated words, counted without building substrings (chats can be megabytes). */
+function countWords(text: string): number {
+  let words = 0;
+  let inWord = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    const space = c === 32 || (c >= 9 && c <= 13) || c === 160 || c === 0x2028 || c === 0x2029 || c === 0x3000;
+    if (space) inWord = false;
+    else if (!inWord) {
+      inWord = true;
+      words++;
+    }
+  }
+  return Math.max(words, 1);
+}
+
+// Messages are never mutated (each change makes a new object), so a count
+// computed once stays right; the top bar re-reads it on every redraw.
+const messageTokenCache = new WeakMap<ChatMessage, number>();
+
 /** Estimate the token footprint of a single message (content + text attachments). */
 export function estimateMessageTokens(m: ChatMessage): number {
+  const cached = messageTokenCache.get(m);
+  if (cached !== undefined) return cached;
+  const t = computeMessageTokens(m);
+  messageTokenCache.set(m, t);
+  return t;
+}
+
+function computeMessageTokens(m: ChatMessage): number {
   let t = estimateTokens(m.content);
   if (m.attachments) {
     for (const a of m.attachments) {
