@@ -141,3 +141,26 @@ test("long chats open at the latest messages and load older ones on request", as
   await expect(page.getByText("Message number 0", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /earlier message/ })).toHaveCount(0);
 });
+
+test("the model picker stays light with hundreds of models: current model first, rest on request or search", async ({ page }) => {
+  const models = Array.from({ length: 450 }, (_, i) => ({ id: `vendor/model-${i}` }));
+  await page.route("**/api/models", route => route.fulfill({ json: { models } }));
+  await page.addInitScript(() => {
+    localStorage.setItem("newfrontend-store", JSON.stringify({ version: 0, state: {
+      providers: [{ id: "p", kind: "openrouter", label: "OpenRouter", apiKey: "k", enabled: true }],
+      conversations: [{ id: "c", title: "Chat", messages: [], providerId: "p", model: "vendor/model-300", params: { temperature: 0.8, topP: 1, maxTokens: 4096, systemPrompt: "" }, createdAt: 1, updatedAt: 1 }],
+      activeId: "c", uiTheme: "dark", presets: [], snippets: [], themes: [], regexScripts: [], personas: [],
+    } }));
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "vendor/model-300" }).first().click();
+  const list = page.locator("button.w-full").filter({ hasText: /^vendor\/model-\d+/ });
+  await expect(list.first()).toHaveText(/^vendor\/model-300/);
+  await expect(list).toHaveCount(100);
+  await page.getByRole("button", { name: /Show more \(350 not shown\)/ }).click();
+  await expect(list).toHaveCount(300);
+  await page.getByPlaceholder("Search or type a model id…").fill("model-44");
+  await expect(list).toHaveCount(11);
+  await page.getByRole("button", { name: /^vendor\/model-449/ }).click();
+  await expect(page.getByRole("button", { name: "vendor/model-449" }).first()).toBeVisible();
+});

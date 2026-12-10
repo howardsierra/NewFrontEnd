@@ -326,9 +326,8 @@ body {
   padding: 2px;
   border-radius: 9999px;
   border: 1px solid var(--hairline);
-  background: rgb(var(--c-bg-panel) / 0.85);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  /* Solid, not blurred: one blur per message is heavy for phone GPUs. */
+  background: rgb(var(--c-bg-panel));
   box-shadow: 0 6px 20px -12px rgba(0, 0, 0, 0.6);
   transition: opacity 0.15s ease, transform 0.15s ease;
 }
@@ -361,9 +360,7 @@ body {
   gap: 0.75rem;
   padding: 0.6rem 1rem;
   border-bottom: 1px solid var(--hairline);
-  background: linear-gradient(180deg, rgb(var(--c-bg-panel) / 0.55), rgb(var(--c-bg) / 0.2));
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: linear-gradient(180deg, rgb(var(--c-bg-panel) / 0.7), rgb(var(--c-bg)));
 }
 @media (min-width: 640px) {
   .chat-header {
