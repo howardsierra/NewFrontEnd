@@ -78,6 +78,8 @@ export interface ChatMessage {
   reasoning?: string;
   /** Estimated cost in USD for this message, when pricing is known. */
   cost?: number;
+  /** When Undo brought this message back (a deletion before this no longer applies). */
+  restoredAt?: number;
 }
 
 export interface TokenUsage {
@@ -117,6 +119,8 @@ export interface Conversation {
    * The active version lives in `messages`; its slot in `tails` is empty.
    */
   alternates?: Record<string, MessageVersions>;
+  /** Messages deleted from this chat (id → time), so sync doesn't bring them back. */
+  deletedMessages?: Record<string, number>;
 }
 
 export interface MessageVersions {

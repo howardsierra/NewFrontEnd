@@ -6,6 +6,7 @@ import { nanoid } from "nanoid";
 import type { LibraryFile } from "./file-library";
 import { branchConversation } from "./branch";
 import { deleteMessages, switchVersion, truncateAt } from "./versions";
+import { recordDeletions, restoreSnapshot } from "./sync/merge-conv";
 import {
   Conversation,
   ProviderConfig,
@@ -347,15 +348,12 @@ export const useStore = create<AppState>()(
           ),
         })),
       removeMessage: (convId, msgId) =>
-        set((s) => ({
-          conversations: s.conversations.map((c) =>
-            c.id === convId ? deleteMessages(c, new Set([msgId])) : c
-          ),
-        })),
+        get().updateConversation(convId, (c) => deleteMessages(c, new Set([msgId]))),
       updateConversation: (convId, fn) =>
         set((s) => ({
           conversations: s.conversations.map((c) =>
-            c.id === convId ? { ...fn(c), updatedAt: Date.now() } : c
+            // Any message that disappears is recorded, so sync can't bring it back.
+            c.id === convId ? { ...recordDeletions(c, fn(c)), updatedAt: Date.now() } : c
           ),
         })),
       deleteFromMessage: (convId, msgId) =>
@@ -367,11 +365,15 @@ export const useStore = create<AppState>()(
       switchMessageVersion: (convId, key, to) =>
         get().updateConversation(convId, (c) => switchVersion(c, key, to)),
       restoreConversation: (conv) =>
-        set((s) => ({
-          conversations: s.conversations.some((c) => c.id === conv.id)
-            ? s.conversations.map((c) => (c.id === conv.id ? { ...conv, updatedAt: Date.now() } : c))
-            : [{ ...conv, updatedAt: Date.now() }, ...s.conversations],
-        })),
+        set((s) => {
+          const current = s.conversations.find((c) => c.id === conv.id);
+          const restored = { ...restoreSnapshot(current, conv), updatedAt: Date.now() };
+          return {
+            conversations: current
+              ? s.conversations.map((c) => (c.id === conv.id ? restored : c))
+              : [restored, ...s.conversations],
+          };
+        }),
 
       setModelCache: (providerId, models) =>
         set((s) => ({ modelCache: { ...s.modelCache, [providerId]: models } })),

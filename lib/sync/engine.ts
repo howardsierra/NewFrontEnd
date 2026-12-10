@@ -27,6 +27,7 @@ import {
 import { stripSavedImages } from "../safeStorage";
 import { hiddenMessages, mapAllMessages } from "../versions";
 import { mergeCollection, Stamp, StampMap, TombMap } from "./merge";
+import { mergeConversations } from "./merge-conv";
 
 export const SETTINGS = [
   "providers",
@@ -351,17 +352,42 @@ async function syncPass(
     }
   }
 
-  // Chats: upload ours that won, download theirs that won.
+  // Chats. A chat changed on both sides is merged message by message, never
+  // replaced wholesale, so neither device's new messages are lost.
   const cm = merges.conversations;
+  const pulledConvs: Conversation[] = [];
+  /** Record a merged chat: apply it here, and upload it if the server's copy differs. */
+  const settle = async (id: string, merged: Conversation, remoteHash: string | null, localConv?: Conversation) => {
+    const h = await hashOf("conversations", merged);
+    const stamp = { h, t: now };
+    next.convs[id] = stamp;
+    cm.items[id] = stamp;
+    if (h !== remoteHash) await putSealed(key, vault, `conv/${id}`, portableConv(merged));
+    if (!localConv || h !== (await hashOf("conversations", localConv))) pulledConvs.push(merged);
+    else local.track.conversations[id] = stamp;
+  };
   await pool(cm.push, 3, async (id) => {
     const conv = snap.conversations.get(id) as Conversation | undefined;
-    if (conv) await putSealed(key, vault, `conv/${id}`, portableConv(conv));
+    if (!conv) return;
+    const remoteCopy = remote.convs[id] ? await getSealed<Conversation>(key, vault, `conv/${id}`) : null;
+    if (!remoteCopy) {
+      await putSealed(key, vault, `conv/${id}`, portableConv(conv));
+      return;
+    }
+    await settle(id, mergeConversations(conv, remoteCopy.value, now), remote.convs[id].h, conv);
   });
-  const pulledConvs: Conversation[] = [];
   await pool(cm.pull, 3, async (id) => {
     const got = await getSealed<Conversation>(key, vault, `conv/${id}`);
-    if (got) pulledConvs.push(got.value);
-    else delete next.convs[id]; // index points at a missing chat; drop it
+    if (!got) {
+      delete next.convs[id]; // index points at a missing chat; drop it
+      return;
+    }
+    const mine = snap.conversations.get(id) as Conversation | undefined;
+    if (!mine) {
+      pulledConvs.push(got.value);
+      return;
+    }
+    await settle(id, mergeConversations(got.value, mine, now), remote.convs[id]?.h ?? null, mine);
   });
   // Recovery: chats stored on the server but missing from the index (for
   // example, an index write that failed after the chats were uploaded).
