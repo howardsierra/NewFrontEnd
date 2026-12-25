@@ -2,9 +2,12 @@
 
 import { nanoid } from "nanoid";
 import type { Attachment } from "./types";
+import { isAudio, prepareAudio } from "./audio";
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024; // 20MB
-export const MAX_TEXT_BYTES = 3 * 1024 * 1024;
+export const MAX_TEXT_BYTES = 10 * 1024 * 1024;
+/** All of a message's text and images together (audio is counted separately). */
+export const MAX_COMBINED_BYTES = 12_000_000;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 const MAX_PDF_PAGES = 200;
 
@@ -152,7 +155,7 @@ async function extractPdfText(file: File): Promise<string> {
       hasText ||= !!text.trim();
       const section = `--- Page ${i} ---\n${text}`;
       totalBytes += new TextEncoder().encode(section).byteLength;
-      if (totalBytes > MAX_TEXT_BYTES) throw new Error("This PDF contains too much text. Split it into smaller files (3 MB of extracted text maximum).");
+      if (totalBytes > MAX_TEXT_BYTES) throw new Error("This PDF contains too much text. Split it into smaller files (10 MB of extracted text maximum).");
       out.push(section);
       page.cleanup();
     }
@@ -185,6 +188,11 @@ export async function parseFile(file: File): Promise<Attachment> {
     };
   }
 
+  // Browsers label TypeScript's .ts as video, so known text extensions come first.
+  if (!TEXT_EXTENSIONS.has(ext(file.name)) && isAudio(file)) {
+    return { ...base, ...(await prepareAudio(file)) };
+  }
+
   if (ext(file.name) === "docx") {
     if (file.size > MAX_PDF_BYTES) throw new Error(`${file.name} is too large (max 20MB for Word documents).`);
     const mammoth = await import("mammoth");
@@ -201,11 +209,11 @@ export async function parseFile(file: File): Promise<Attachment> {
   }
 
   // Apply the same limit before reading recognized text and unknown extensions.
-  if (file.size > MAX_TEXT_BYTES) throw new Error(`${file.name} is too large (max 3MB for text).`);
+  if (file.size > MAX_TEXT_BYTES) throw new Error(`${file.name} is too large (max 10 MB for text).`);
   const text = await readAsText(file);
   const replacements = (text.match(/�/g) || []).length;
   if (text.includes("\0") || replacements > text.length * 0.05) {
-    throw new Error(`Unsupported binary file: ${file.name}. Attach text, source code, a PDF, or an image.`);
+    throw new Error(`Unsupported binary file: ${file.name}. Attach text, source code, a PDF, an image, or audio.`);
   }
   if (!isTextLike(file) && !text.trim()) throw new Error(`No readable text in ${file.name}.`);
   return { ...base, kind: "text", text };

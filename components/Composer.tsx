@@ -2,8 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
-import { parseFile } from "@/lib/files";
-import type { Attachment } from "@/lib/types";
+import { MAX_COMBINED_BYTES, parseFile } from "@/lib/files";
+import { MAX_SENT_AUDIO_BYTES, formatDuration } from "@/lib/audio";
+import { audioSupport, pickTranscriber } from "@/lib/hearing";
+import { transcribeAttachment } from "@/lib/transcribe";
+import { estimateContextTokens, estimateTokens, formatTokens } from "@/lib/tokens";
+import { AudioPlayer } from "./AudioPlayer";
+import type { Attachment, Conversation } from "@/lib/types";
 import { useStore } from "@/lib/store";
 import { hasPlaceholders, parsePlaceholders } from "@/lib/placeholders";
 import { PlaceholderFill } from "./PlaceholderFill";
@@ -18,6 +23,9 @@ import {
   BookText,
   CornerDownLeft,
   ImagePlus,
+  AudioLines,
+  Captions,
+  AlertTriangle,
 } from "lucide-react";
 import clsx from "clsx";
 
@@ -42,6 +50,7 @@ export function Composer({
   onStop,
   onGenerateImage,
   imageWarning,
+  chat,
 }: {
   conversationId: string;
   busy: boolean;
@@ -52,6 +61,8 @@ export function Composer({
   onGenerateImage: (prompt: string, size: string) => boolean;
   /** Shown when an image is attached but the selected model can't see images. */
   imageWarning?: string;
+  /** The open chat, for its provider, model and length so far. */
+  chat: Conversation;
 }) {
   const [text, setText] = useState(() => {
     try { return sessionStorage.getItem(`flux-draft:${conversationId}`) ?? ""; }
@@ -74,6 +85,53 @@ export function Composer({
   const [previewId, setPreviewId] = useState<string | null>(null);
   const preview = attachments.find((attachment) => attachment.id === previewId);
   const [dragOver, setDragOver] = useState(false);
+  const [transcribing, setTranscribing] = useState<{ id: string; label: string } | null>(null);
+  const transcribeAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => transcribeAbort.current?.abort(), []);
+
+  const providers = useStore((s) => s.providers);
+  const modelCache = useStore((s) => s.modelCache);
+  const provider = providers.find((p) => p.id === chat.providerId);
+  const cachedModels = provider ? modelCache[provider.id] : undefined;
+  const recordings = attachments.filter((a) => a.kind === "audio");
+  const hearing = provider ? audioSupport(provider.kind, chat.model, cachedModels) : "unknown";
+  const transcriber = recordings.length ? pickTranscriber(providers, chat, modelCache) : null;
+  const audioTooLong = recordings.reduce((n, a) => n + a.size, 0) > MAX_SENT_AUDIO_BYTES;
+  /** Why the attached audio can't be sent as it is, if it can't. */
+  const audioBlocked = !recordings.length
+    ? null
+    : hearing === "no"
+      ? `${chat.model ?? "This model"} can't listen to audio.`
+      : audioTooLong
+        ? "This is too much audio for one message. The limit is about 14 minutes."
+        : null;
+
+  // Large files are allowed, but a model can only read what fits its context.
+  const contextLimit = cachedModels?.find((m) => m.id === chat.model)?.contextLength;
+  const attachedTokens = attachments.reduce((n, a) => n + (a.kind === "text" ? estimateTokens(a.text ?? "") : 0), 0);
+  const contextNeeded = contextLimit && attachedTokens ? attachedTokens + estimateContextTokens(chat) : 0;
+
+  const transcribe = async (a: Attachment) => {
+    if (!transcriber || transcribeAbort.current) return;
+    const abort = new AbortController();
+    transcribeAbort.current = abort;
+    setTranscribing({ id: a.id, label: "Transcribing…" });
+    setFileErrors([]);
+    try {
+      const transcript = await transcribeAttachment(a, transcriber, abort.signal, (done, total) =>
+        setTranscribing({ id: a.id, label: total > 1 ? `Transcribing part ${done + 1} of ${total}…` : "Transcribing…" })
+      );
+      const next = attachmentsRef.current.map((x) => (x.id === a.id ? transcript : x));
+      attachmentsRef.current = next;
+      setAttachments(next);
+      setPreviewId(transcript.id);
+    } catch (error) {
+      if (!abort.signal.aborted) setFileErrors([error instanceof Error ? error.message : "Transcription failed. Try again."]);
+    } finally {
+      if (transcribeAbort.current === abort) transcribeAbort.current = null;
+      setTranscribing(null);
+    }
+  };
   const [slash, setSlash] = useState<SlashState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [pendingFill, setPendingFill] = useState<PendingFill | null>(null);
@@ -193,8 +251,8 @@ export function Composer({
           if (attachmentsRef.current.length >= 10) throw new Error("You can attach up to 10 files per message. Remove a file before adding more.");
           const attachment = await parseFile(file);
           const next = [...attachmentsRef.current, attachment];
-          if (new TextEncoder().encode(JSON.stringify(next)).byteLength > 3_500_000) {
-            throw new Error(`${file.name}: combined attachments are too large. Keep the total under 3.5 MB after processing.`);
+          if (new TextEncoder().encode(JSON.stringify(next.filter((a) => a.kind !== "audio"))).byteLength > MAX_COMBINED_BYTES) {
+            throw new Error(`${file.name}: combined attachments are too large. Keep the total under 12 MB after processing.`);
           }
           attachmentsRef.current = next;
           setAttachments(next);
@@ -210,7 +268,7 @@ export function Composer({
   };
 
   const submit = () => {
-    if (disabled || busy || parsingRef.current) return;
+    if (disabled || busy || parsingRef.current || transcribing) return;
     if (imageMode) {
       if (!text.trim()) return;
       if (!onGenerateImage(text.trim(), imageSize)) return;
@@ -220,6 +278,7 @@ export function Composer({
       return;
     }
     if (!text.trim() && attachments.length === 0) return;
+    if (audioBlocked) return;
     if (!onSend(text.trim(), attachments, revisionOf)) return;
     setRevisionOf(undefined);
     setLaunchKey((k) => k + 1);
@@ -295,7 +354,7 @@ export function Composer({
           </div>
         )}
 
-        {parsing && <p role="status" className="px-3 py-2 text-xs text-ink-muted">Reading attachments…</p>}
+        {parsing && <p role="status" className="px-3 py-2 text-xs text-ink-muted">Reading attachments… Long recordings can take a minute.</p>}
         {fileErrors.length > 0 && (
           <div role="alert" aria-label="Attachment errors" className="mx-1 mb-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-ink">
             <div className="flex items-center justify-between gap-2"><strong>Some files could not be attached</strong>
@@ -310,6 +369,41 @@ export function Composer({
           </div>
         )}
 
+        {contextLimit !== undefined && contextNeeded > contextLimit && (
+          <div role="status" className="mx-1 mb-1 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-ink">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-500" />
+            <span>This is about {formatTokens(contextNeeded)} tokens with the chat so far, and {chat.model} can read {formatTokens(contextLimit)} at once. It will probably refuse it. Attach a smaller part, or pick a model with a larger context.</span>
+          </div>
+        )}
+        {recordings.length > 0 && (
+          <div role="group" aria-label="Audio options" className="mx-1 mb-1 rounded-xl border border-line bg-bg-panel px-3 py-2 text-xs">
+            <p className={clsx("flex items-start gap-2", audioBlocked ? "text-ink" : "text-ink-muted")}>
+              {audioBlocked ? <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-500" /> : <AudioLines size={14} className="mt-0.5 shrink-0 text-accent-soft" />}
+              <span>
+                {audioBlocked
+                  ? `${audioBlocked} ${transcriber ? "Transcribe it to send the words instead." : "To transcribe it, add an OpenAI, Gemini, OpenRouter or Groq key in Providers & keys."}`
+                  : hearing === "yes"
+                    ? `${chat.model} will listen to this recording.${transcriber ? " Or transcribe it to send just the words." : ""}`
+                    : `Your recording will be sent as audio, but ${chat.model ?? "this model"} may not support that.${transcriber ? " Transcribing works with any model." : ""}`}
+              </span>
+            </p>
+            {transcriber && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {recordings.map((a) => transcribing?.id === a.id ? (
+                  <span key={a.id} role="status" className="flex items-center gap-2 text-ink-muted">
+                    <Loader2 size={13} className="animate-spin" /> {transcribing.label}
+                    <button className="btn-ghost text-xs" onClick={() => transcribeAbort.current?.abort()}>Cancel</button>
+                  </span>
+                ) : (
+                  <button key={a.id} className="btn-soft text-xs" disabled={!!transcribing} onClick={() => transcribe(a)}>
+                    <Captions size={14} /> Transcribe{recordings.length > 1 ? ` ${a.name}` : ""} with {transcriber.provider.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-2 p-2">
             {attachments.map((a) => (
@@ -321,6 +415,8 @@ export function Composer({
                   <img src={a.dataUrl} alt="" className="h-8 w-8 rounded object-cover" />
                 ) : a.kind === "image" ? (
                   <ImageIcon size={14} className="text-accent-soft" />
+                ) : a.kind === "audio" ? (
+                  <AudioLines size={14} className="text-accent-soft" />
                 ) : (
                   <FileText size={14} className="text-accent-soft" />
                 )}
@@ -329,13 +425,14 @@ export function Composer({
                   <div className="text-[10px] text-ink-faint">
                     {a.kind === "text"
                       ? `${a.text?.length ?? 0} chars`
-                      : `${(a.size / 1024).toFixed(0)} KB`}
+                      : `${a.kind === "audio" ? `${formatDuration(a.duration)} · ` : ""}${(a.size / 1024).toFixed(0)} KB`}
                   </div>
                 </button>
                 <button
                   aria-label={`Remove ${a.name}`}
                   className="ml-1 text-ink-faint hover:text-red-400"
                   onClick={() => {
+                    if (transcribing?.id === a.id) transcribeAbort.current?.abort();
                     const next = attachmentsRef.current.filter((x) => x.id !== a.id);
                     attachmentsRef.current = next;
                     setAttachments(next);
@@ -355,6 +452,7 @@ export function Composer({
             <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2 text-xs"><span className="truncate font-medium">{preview.name}</span>
               <button aria-label="Close attachment preview" onClick={() => setPreviewId(null)}><X size={14} /></button></div>
             {preview.kind === "text" ? <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-xs text-ink-muted">{preview.text?.slice(0, 12000)}</pre>
+              : preview.kind === "audio" ? <div className="p-3">{preview.dataUrl && <AudioPlayer dataUrl={preview.dataUrl} name={preview.name} />}</div>
               : <img src={preview.dataUrl} alt={preview.name} className="max-h-52 max-w-full object-contain p-2" />}
             {preview.kind === "text" && <div className="border-t border-line p-2">
               <button className="btn-soft text-xs" onClick={() => document.dispatchEvent(new CustomEvent("revise-file", { detail: { filename: preview.name, content: preview.text ?? "" } }))}>Revise this file with AI</button>
@@ -386,7 +484,7 @@ export function Composer({
           <button
             className="btn-ghost shrink-0 px-2"
             onClick={() => fileInput.current?.click()}
-            title="Attach files (html, css, js, json, pdf, images…)"
+            title="Attach files (text, code, PDF, images, audio…)"
             aria-label="Attach files"
             disabled={imageMode || parsing}
           >
@@ -492,7 +590,7 @@ export function Composer({
               busy ? "btn-soft" : "btn-primary"
             )}
             onClick={busy ? onStop : submit}
-            disabled={!busy && (disabled || parsing || (!text.trim() && attachments.length === 0))}
+            disabled={!busy && (disabled || parsing || !!audioBlocked || !!transcribing || (!text.trim() && attachments.length === 0))}
             title={busy ? "Stop" : "Send"}
             aria-label={busy ? "Stop generating" : "Send"}
           >

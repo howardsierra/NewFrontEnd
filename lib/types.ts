@@ -35,6 +35,8 @@ export interface ModelInfo {
   pricing?: { input: number; output: number };
   /** Whether the model accepts image input, when the provider reports it. */
   vision?: boolean;
+  /** Whether the model accepts audio input, when the provider reports it. */
+  audio?: boolean;
 }
 
 /** A piece of content attached to a user message. */
@@ -44,12 +46,14 @@ export interface Attachment {
   /** MIME type as reported by the browser. */
   mime: string;
   size: number;
-  /** "text" => extracted text inlined into the prompt. "image" => sent as vision input. */
-  kind: "text" | "image";
+  /** "text" => inlined into the prompt. "image" => vision input. "audio" => MP3 for models that can listen. */
+  kind: "text" | "image" | "audio";
   /** Extracted text (for text/pdf/code/json). */
   text?: string;
-  /** data: URL (for images). */
+  /** data: URL (for images and audio). */
   dataUrl?: string;
+  /** Length in seconds (for audio). */
+  duration?: number;
 }
 
 export interface ChatMessage {
@@ -141,6 +145,7 @@ export interface ChatRequest {
     role: "system" | "user" | "assistant";
     content: string;
     images?: string[]; // data URLs
+    audio?: string[]; // data URLs (MP3)
   }>;
 }
 

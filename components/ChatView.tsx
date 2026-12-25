@@ -128,11 +128,11 @@ export function ChatView({ conv }: { conv: Conversation }) {
     lastTopRef.current = top;
   };
 
-  // Fetch images this device doesn't hold from the synced vault (also after
+  // Fetch images and audio this device doesn't hold from the synced vault (also after
   // switching to a version whose images haven't loaded yet).
   const syncedAt = useSyncStatus((s) => s.lastSync);
   const missingImages = conv.messages
-    .flatMap((m) => (m.attachments ?? []).filter((a) => a.kind === "image" && !a.dataUrl).map((a) => a.id))
+    .flatMap((m) => (m.attachments ?? []).filter((a) => a.kind !== "text" && !a.dataUrl).map((a) => a.id))
     .join(",");
   useEffect(() => {
     void hydrateImages(conv.id);
@@ -412,6 +412,7 @@ export function ChatView({ conv }: { conv: Conversation }) {
         onStop={stop}
         onGenerateImage={generateImage}
         imageWarning={imageWarning}
+        chat={conv}
       />
     </div>
   );

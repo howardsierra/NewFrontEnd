@@ -90,8 +90,8 @@ test("code blocks support wrapping, download, and a clipboard fallback", async (
 test("combined attachment limits reject extra data while retaining accepted files", async ({ page }) => {
   await open(page);
   await page.locator('input[type="file"]').setInputFiles([
-    { name: "first.txt", mimeType: "text/plain", buffer: Buffer.alloc(2_000_000, "a") },
-    { name: "second.txt", mimeType: "text/plain", buffer: Buffer.alloc(2_000_000, "b") },
+    { name: "first.txt", mimeType: "text/plain", buffer: Buffer.alloc(7_000_000, "a") },
+    { name: "second.txt", mimeType: "text/plain", buffer: Buffer.alloc(7_000_000, "b") },
   ]);
   await expect(page.getByRole("alert", { name: "Attachment errors" })).toContainText("combined attachments are too large");
   await expect(page.getByRole("button", { name: "Preview first.txt" })).toBeVisible();

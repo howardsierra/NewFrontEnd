@@ -1,4 +1,4 @@
-import { gunzipSync, gzipSync } from "fflate";
+import { gunzip, gzip } from "../gzip";
 
 // End-to-end encryption for cross-device sync.
 //
@@ -69,19 +69,6 @@ export async function deriveVault(passphrase: string): Promise<VaultKeys> {
 
 export function importKey(raw: Uint8Array): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
-}
-
-async function gzip(data: Uint8Array): Promise<Uint8Array> {
-  if (typeof CompressionStream === "undefined") return gzipSync(data);
-  const out = new Response(new Blob([data]).stream().pipeThrough(new CompressionStream("gzip")));
-  return new Uint8Array(await out.arrayBuffer());
-}
-
-// Older phone browsers lack DecompressionStream; fall back to a JS gunzip.
-async function gunzip(data: Uint8Array): Promise<Uint8Array> {
-  if (typeof DecompressionStream === "undefined") return gunzipSync(data);
-  const out = new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip")));
-  return new Uint8Array(await out.arrayBuffer());
 }
 
 /**

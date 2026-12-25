@@ -36,14 +36,14 @@ function notify(kind: StorageNotice) {
 }
 
 /**
- * Remove image data URLs from saved messages, keeping the `keep` most recent
+ * Remove image and audio data URLs from saved messages, keeping the `keep` most recent
  * image-bearing messages (by creation time) across all conversations.
  */
 export function stripSavedImages(state: any, keep: number): boolean {
   const withImages: Array<{ createdAt: number; attachments: any[] }> = [];
   for (const conv of state?.conversations ?? []) {
     for (const msg of conv.messages ?? []) {
-      if (msg.attachments?.some((a: any) => a.kind === "image" && a.dataUrl)) {
+      if (msg.attachments?.some((a: any) => a.kind !== "text" && a.dataUrl)) {
         withImages.push(msg);
       }
     }
@@ -52,7 +52,7 @@ export function stripSavedImages(state: any, keep: number): boolean {
   const toStrip = withImages.slice(0, Math.max(0, withImages.length - keep));
   for (const msg of toStrip) {
     msg.attachments = msg.attachments.map((a: any) =>
-      a.kind === "image" && a.dataUrl ? { ...a, dataUrl: undefined } : a
+      a.kind !== "text" && a.dataUrl ? { ...a, dataUrl: undefined } : a
     );
   }
   return toStrip.length > 0;

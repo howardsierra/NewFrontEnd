@@ -12,6 +12,7 @@ export function conversationMarkdown(conversation: Conversation): string {
     if (message.error) parts.push(`> Request status: ${message.error.replace(/\r?\n/g, " ")}`);
     for (const attachment of message.attachments ?? []) {
       if (attachment.kind === "text") parts.push(attachmentToPrompt(attachment) || `Attached file: ${attachment.name}`);
+      else if (attachment.kind === "audio") parts.push(`> Audio attachment: ${attachment.name.replace(/\r?\n/g, " ")} (the recording is not included in Markdown; use the JSON backup).`);
       else parts.push(`> Image attachment: ${attachment.name.replace(/\r?\n/g, " ")} (image data is not included in Markdown; use the JSON backup).`);
     }
     return parts.filter(Boolean).join("\n\n");
@@ -37,5 +38,5 @@ export function downloadConversationBackup(conversation: Conversation, providers
 
 export function unavailableImages(conversations: Conversation[]): number {
   return conversations.reduce((total, conversation) => total + conversation.messages.reduce((count, message) =>
-    count + (message.attachments ?? []).filter((attachment) => attachment.kind === "image" && !attachment.dataUrl).length, 0), 0);
+    count + (message.attachments ?? []).filter((attachment) => attachment.kind !== "text" && !attachment.dataUrl).length, 0), 0);
 }

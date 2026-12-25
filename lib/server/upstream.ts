@@ -29,12 +29,13 @@ function resolveBaseUrl(req: ChatRequest): string {
 function buildOpenAiCall(req: ChatRequest): UpstreamCall {
   const base = resolveBaseUrl(req);
   const messages = req.messages.map((m) => {
-    if (m.images && m.images.length > 0 && m.role === "user") {
+    if ((m.images?.length || m.audio?.length) && m.role === "user") {
       return {
         role: m.role,
         content: [
           ...(m.content ? [{ type: "text", text: m.content }] : []),
-          ...m.images.map((url) => ({ type: "image_url", image_url: { url } })),
+          ...(m.images ?? []).map((url) => ({ type: "image_url", image_url: { url } })),
+          ...(m.audio ?? []).map((url) => ({ type: "input_audio", input_audio: { data: url.slice(url.indexOf(",") + 1), format: "mp3" } })),
         ],
       };
     }
@@ -56,12 +57,13 @@ function buildOpenAiCall(req: ChatRequest): UpstreamCall {
   // OpenAI Responses API (/responses) — different payload + endpoint.
   if (req.useResponsesApi) {
     const input = req.messages.map((m) => {
-      if (m.images && m.images.length > 0 && m.role === "user") {
+      if ((m.images?.length || m.audio?.length) && m.role === "user") {
         return {
           role: m.role,
           content: [
             ...(m.content ? [{ type: "input_text", text: m.content }] : []),
-            ...m.images.map((url) => ({ type: "input_image", image_url: url })),
+            ...(m.images ?? []).map((url) => ({ type: "input_image", image_url: url })),
+            ...(m.audio ?? []).map((url) => ({ type: "input_audio", input_audio: { data: url.slice(url.indexOf(",") + 1), format: "mp3" } })),
           ],
         };
       }
@@ -132,6 +134,9 @@ function buildGeminiCall(req: ChatRequest): UpstreamCall {
           const match = /^data:(.+?);base64,(.*)$/.exec(url);
           if (match) parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
         }
+      }
+      if (m.role === "user") {
+        for (const url of m.audio ?? []) parts.push({ inlineData: { mimeType: "audio/mp3", data: url.slice(url.indexOf(",") + 1) } });
       }
       if (m.content) parts.push({ text: m.content });
       return { role: m.role === "assistant" ? "model" : "user", parts };

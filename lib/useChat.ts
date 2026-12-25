@@ -18,12 +18,13 @@ import { collectLibraryFiles } from "./file-library";
 import { splitGeneratedFiles } from "./generated-files";
 import { FILE_CREATION_INSTRUCTIONS } from "./generated-files";
 import { startVersion } from "./versions";
+import { audioSupport } from "./hearing";
+import { formatDuration } from "./audio";
+import { MAX_REQUEST_BYTES, MAX_UNPACKED_BYTES, packBody } from "./request-body";
 import { nanoid } from "nanoid";
 
 /** How many recent image-bearing messages keep their images in the request. */
 const MAX_IMAGE_MESSAGES = 4;
-/** Vercel rejects serverless request bodies over 4.5 MB. */
-const MAX_REQUEST_BYTES = 4_300_000;
 /** Give up if the server hasn't answered at all within this long. */
 const FIRST_RESPONSE_MS = 90_000;
 /** Give up if a started reply goes this long without any data (the server pings every 10 s). */
@@ -70,7 +71,7 @@ const getConv = (convId: string) => useStore.getState().conversations.find((c) =
 // ---------- requests ----------
 
 /** Build the provider-agnostic message array with a resolved system prompt. */
-function buildMessages(conv: Conversation, systemPrompt: string): ChatRequest["messages"] {
+function buildMessages(conv: Conversation, systemPrompt: string, canHear: boolean): ChatRequest["messages"] {
   const out: ChatRequest["messages"] = [];
   if (systemPrompt.trim()) {
     out.push({ role: "system", content: systemPrompt.trim() });
@@ -82,21 +83,28 @@ function buildMessages(conv: Conversation, systemPrompt: string): ChatRequest["m
     .map((m) => m.id);
   const keepImagesFor = new Set(imageMsgIds.slice(-MAX_IMAGE_MESSAGES));
 
+  // Recordings are large: only the latest message with audio carries it.
+  const audioMsgId = conv.messages.filter((m) => m.attachments?.some((a) => a.kind === "audio" && a.dataUrl)).at(-1)?.id;
+
   for (const m of conv.messages) {
     if (m.role === "system" || m.error) continue;
     if (m.role === "assistant" && !m.content) continue; // skip empty placeholders
     let content = m.content;
     const images: string[] = [];
+    const audio: string[] = [];
     if (m.attachments) {
       for (const a of m.attachments) {
         if (a.kind === "text") content += attachmentToPrompt(a);
         else if (a.kind === "image" && a.dataUrl) {
           if (keepImagesFor.has(m.id)) images.push(a.dataUrl);
           else content += `\n\n[An earlier image (${a.name}) was shared here.]`;
+        } else if (a.kind === "audio") {
+          if (canHear && a.dataUrl && m.id === audioMsgId) audio.push(a.dataUrl);
+          else content += `\n\n[A recording (${a.name}, ${formatDuration(a.duration)}) was shared here, but you can't hear it in this request.]`;
         }
       }
     }
-    out.push({ role: m.role, content, ...(images.length ? { images } : {}) });
+    out.push({ role: m.role, content, ...(images.length ? { images } : {}), ...(audio.length ? { audio } : {}) });
   }
   return out;
 }
@@ -142,18 +150,17 @@ async function runCompletion(convId: string): Promise<void> {
     useResponsesApi: provider.useResponsesApi,
     model: conv.model!,
     params,
-    messages: buildMessages(conv, systemPrompt),
+    messages: buildMessages(conv, systemPrompt, audioSupport(provider.kind, conv.model, state.modelCache[provider.id]) !== "no"),
   };
 
-  const payload = JSON.stringify(reqBody);
-  const payloadBytes = new TextEncoder().encode(payload).byteLength;
-  if (payloadBytes > MAX_REQUEST_BYTES) {
+  const payload = new TextEncoder().encode(JSON.stringify(reqBody));
+  if (payload.byteLength > MAX_UNPACKED_BYTES) {
     state.addMessage(
       convId,
       newMessage("assistant", "", {
         model: conv.model!,
         providerLabel: provider.label,
-        error: `This message is too large to send (${(payloadBytes / 1e6).toFixed(1)} MB; the limit is about 4.3 MB). Remove an attachment or start a new chat.`,
+        error: `This message is too large to send (${(payload.byteLength / 1e6).toFixed(0)} MB with the chat so far; the limit is 30 MB). Remove an attachment or start a new chat.`,
       })
     );
     return;
@@ -200,10 +207,19 @@ async function runCompletion(convId: string): Promise<void> {
   }, 2_000);
 
   try {
+    const { body, headers } = await packBody(payload);
+    if (body.byteLength > MAX_REQUEST_BYTES) {
+      useStore.getState().patchMessage(convId, assistant.id, {
+        streaming: false,
+        error: `This message is too large to send (${(body.byteLength / 1e6).toFixed(1)} MB even after compression; the limit is 4.3 MB). Remove an image, recording, or file, or start a new chat.`,
+        errorCode: "context",
+      });
+      return;
+    }
     const res = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: payload,
+      headers,
+      body: new Blob([body]),
       signal: controller.signal,
     });
     started = true;

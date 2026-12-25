@@ -86,12 +86,14 @@ function normalizeModels(data: any): ModelInfo[] {
       // OpenRouter reports input modalities; use them to know which models see images.
       const modalities: unknown = m.architecture?.input_modalities;
       const vision = Array.isArray(modalities) ? modalities.includes("image") : undefined;
+      const audio = Array.isArray(modalities) ? modalities.includes("audio") : undefined;
       return {
         id,
         label: m.name && m.name !== id ? m.name : undefined,
         contextLength: m.context_length ?? m.context_window ?? m.top_provider?.context_length,
         pricing,
         vision,
+        audio,
       };
     })
     .filter((m): m is ModelInfo => m !== null);
