@@ -215,6 +215,6 @@ test("missing images explain why branching is blocked without creating an incomp
   await page.reload();
   await page.getByRole("button", { name: "Branch into a new chat", exact: true }).last().click();
   await page.getByRole("button", { name: "Branch & send" }).click();
-  await expect(page.getByText(/An image in this history is not available/)).toBeVisible();
+  await expect(page.getByText(/An image or recording in this history is not available/)).toBeVisible();
   await expect(page.getByRole("button", { name: / · branch$/ })).toHaveCount(0);
 });

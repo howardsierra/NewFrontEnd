@@ -8,8 +8,8 @@ export function branchConversation(source: Conversation, messageId: string, text
   if (!target || target.role !== "user") throw new Error("Select a user prompt to branch from.");
   if (!text.trim() && !target.attachments?.length) throw new Error("Enter a prompt or keep an attachment.");
   const history = source.messages.slice(0, index + 1);
-  if (history.some((message) => message.attachments?.some((attachment) => attachment.kind === "image" && !attachment.dataUrl))) {
-    throw new Error("An image in this history is not available on this device yet. Let it finish loading, or remove the unavailable attachment before branching.");
+  if (history.some((message) => message.attachments?.some((attachment) => attachment.kind !== "text" && !attachment.dataUrl))) {
+    throw new Error("An image or recording in this history is not available on this device yet. Let it finish loading, or remove the unavailable attachment before branching.");
   }
   const now = Date.now();
   return {

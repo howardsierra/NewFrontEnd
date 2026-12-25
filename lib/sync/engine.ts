@@ -13,6 +13,7 @@
 // what came down to the local store.
 
 import { create } from "zustand";
+import { nanoid } from "nanoid";
 import { storeLoadFailed, useStore } from "../store";
 import type { Attachment, Conversation } from "../types";
 import {
@@ -260,11 +261,38 @@ async function api(
   return res;
 }
 
+/** Largest single upload (the server's cap is 4 MB). */
+const PART_BYTES = 3_800_000;
+/** Stored in place of an item too big for one upload: where its pieces are. */
+interface PartList {
+  fluxParts: string[];
+}
+/** Pieces last seen for an item, so replaced ones can be cleaned up. */
+const partsOf = new Map<string, string[]>();
+
 async function getSealed<T>(key: CryptoKey, vault: string, path: string) {
   const res = await api("GET", vault, path);
   if (res.status === 404) return null;
-  const data = new Uint8Array(await res.arrayBuffer());
-  return { value: await openJson<T>(key, path, data), etag: res.headers.get("x-sync-version") };
+  const etag = res.headers.get("x-sync-version");
+  let value = await openJson<T | PartList>(key, path, new Uint8Array(await res.arrayBuffer()));
+  const parts = (value as PartList | null)?.fluxParts;
+  if (parts) {
+    partsOf.set(`${vault}/${path}`, parts);
+    const pieces: Uint8Array[] = [];
+    for (const p of parts) {
+      const piece = await api("GET", vault, p);
+      if (piece.status === 404) throw new Error("Another device is saving this chat. Sync will retry shortly.");
+      pieces.push(new Uint8Array(await piece.arrayBuffer()));
+    }
+    const whole = new Uint8Array(pieces.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of pieces) {
+      whole.set(p, at);
+      at += p.length;
+    }
+    value = await openJson<T>(key, path, whole);
+  }
+  return { value: value as T, etag };
 }
 
 async function putSealed(
@@ -274,7 +302,22 @@ async function putSealed(
   value: unknown,
   ifMatch?: string | null
 ) {
-  await api("PUT", vault, path, await sealJson(key, path, value), ifMatch);
+  const sealed = await sealJson(key, path, value);
+  // Chats and their attachments can be split. Pieces live in the chat's own
+  // folder, so deleting the chat removes them too.
+  const convId = /^(?:conv|img)\/([\w-]+)/.exec(path)?.[1];
+  const parts: string[] = [];
+  if (sealed.length > PART_BYTES && convId) {
+    for (let i = 0; i * PART_BYTES < sealed.length; i++) parts.push(`img/${convId}/part-${nanoid()}`);
+    for (let i = 0; i < parts.length; i++) await api("PUT", vault, parts[i], sealed.subarray(i * PART_BYTES, (i + 1) * PART_BYTES));
+    await api("PUT", vault, path, await sealJson(key, path, { fluxParts: parts } satisfies PartList), ifMatch);
+  } else {
+    await api("PUT", vault, path, sealed, ifMatch);
+  }
+  const old = partsOf.get(`${vault}/${path}`) ?? [];
+  if (parts.length) partsOf.set(`${vault}/${path}`, parts);
+  else partsOf.delete(`${vault}/${path}`);
+  for (const p of old) await api("DELETE", vault, p).catch(() => {});
 }
 
 /** Run tasks with limited parallelism. */
@@ -409,7 +452,7 @@ async function syncPass(
         pulledConvs.push(got.value);
       });
       for (const k of keys) {
-        if (k.startsWith("img/") && next.convs[k.split("/")[1]]) remoteImages.add(k.slice(4));
+        if (k.startsWith("img/") && !k.includes("/part-") && next.convs[k.split("/")[1]]) remoteImages.add(k.slice(4));
       }
     }
   }
@@ -422,14 +465,14 @@ async function syncPass(
     if (gone.has(ref.split("/")[0])) remoteImages.delete(ref);
   }
 
-  // Images: upload any we hold that the server doesn't have yet.
+  // Images and audio: upload any we hold that the server doesn't have yet.
   const uploads: Array<{ ref: string; dataUrl: string }> = [];
   for (const [id, conv] of snap.conversations) {
     if (!next.convs[id]) continue;
     for (const m of (conv as Conversation).messages) {
       for (const a of m.attachments ?? []) {
         const ref = `${id}/${a.id}`;
-        if (a.kind === "image" && a.dataUrl && !remoteImages.has(ref)) {
+        if (a.kind !== "text" && a.dataUrl && !remoteImages.has(ref)) {
           uploads.push({ ref, dataUrl: a.dataUrl });
         }
       }
@@ -687,7 +730,7 @@ export async function hydrateImages(convId: string) {
   for (const m of conv.messages) {
     for (const a of m.attachments ?? []) {
       const ref = `${convId}/${a.id}`;
-      if (a.kind === "image" && !a.dataUrl && known.has(ref) && !imageInflight.has(ref)) {
+      if (a.kind !== "text" && !a.dataUrl && known.has(ref) && !imageInflight.has(ref)) {
         wanted.push(ref);
       }
     }

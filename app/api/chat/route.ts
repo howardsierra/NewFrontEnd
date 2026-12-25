@@ -1,6 +1,7 @@
 import { providerFailure } from "@/lib/request-errors";
 import { NextRequest } from "next/server";
 import type { ChatRequest } from "@/lib/types";
+import { readJsonBody } from "@/lib/server/request-body";
 import { buildUpstreamCall, parseSse, StreamDiagnostics } from "@/lib/server/upstream";
 
 export const runtime = "nodejs";
@@ -11,7 +12,7 @@ export const maxDuration = 300;
 export async function POST(request: NextRequest) {
   let req: ChatRequest;
   try {
-    req = (await request.json()) as ChatRequest;
+    req = await readJsonBody<ChatRequest>(request);
   } catch {
     return json({ error: "Invalid request body." }, 400);
   }

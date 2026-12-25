@@ -7,6 +7,8 @@ import { splitGeneratedFiles } from "@/lib/generated-files";
 import { Markdown } from "./Markdown";
 import { formatTokens } from "@/lib/tokens";
 import { formatCost } from "@/lib/pricing";
+import { formatDuration } from "@/lib/audio";
+import { AudioPlayer } from "./AudioPlayer";
 import {
   Sparkles,
   Copy,
@@ -24,6 +26,7 @@ import {
   Pencil,
   Square,
   ListChecks,
+  AudioLines,
 } from "lucide-react";
 import clsx from "clsx";
 
@@ -105,9 +108,14 @@ export const MessageItem = memo(function MessageItem(props: Props) {
         <div key={a.id}>
           {a.kind === "image" && a.dataUrl ? (
             <img src={a.dataUrl} alt={a.name} className="max-h-64 rounded-2xl border border-line shadow-lg shadow-black/10" />
+          ) : a.kind === "audio" && a.dataUrl ? (
+            <div className="rounded-2xl border border-line bg-bg-panel p-2.5">
+              <p className="mb-1.5 flex items-center gap-1.5 px-1 text-xs text-ink-muted"><AudioLines size={13} /><span className="max-w-[200px] truncate">{a.name}</span> · {formatDuration(a.duration)}</p>
+              <AudioPlayer dataUrl={a.dataUrl} name={a.name} />
+            </div>
           ) : (
             <span className="chip">
-              {a.kind === "image" ? <ImageIcon size={13} /> : <FileText size={13} />}
+              {a.kind === "image" ? <ImageIcon size={13} /> : a.kind === "audio" ? <AudioLines size={13} /> : <FileText size={13} />}
               {a.name}
             </span>
           )}

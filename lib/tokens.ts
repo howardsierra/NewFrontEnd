@@ -47,6 +47,7 @@ function computeMessageTokens(m: ChatMessage): number {
   if (m.attachments) {
     for (const a of m.attachments) {
       if (a.kind === "text" && a.text) t += estimateTokens(a.text);
+      else if (a.kind === "audio") t += Math.round((a.duration ?? 0) * 32); // Gemini's rate; others are close
       else if (a.kind === "image") t += 800; // rough per-image vision cost
     }
   }

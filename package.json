@@ -16,6 +16,7 @@
     "prebuild": "node scripts/copy-pdf-worker.mjs"
   },
   "dependencies": {
+    "@breezystack/lamejs": "^1.2.7",
     "@vercel/blob": "^2.8.0",
     "clsx": "2.1.1",
     "docx": "9.5.1",
