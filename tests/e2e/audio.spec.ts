@@ -2,6 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { gunzipSync } from "node:zlib";
 import path from "node:path";
 
+// M4A and MP4 need an AAC decoder. Playwright's own Chromium has none, so CI
+// uses the runner's Google Chrome, as people would.
+test.use(process.env.CI ? { channel: "chrome" } : {});
+
 const fixture = (name: string) => path.join(process.cwd(), "tests/fixtures", name);
 
 async function open(page: Page, model: string, kinds: string[]) {
